@@ -1,0 +1,22 @@
+services:
+  db:
+    image: postgres:16
+    container_name: supercool-finances-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: supercool
+      POSTGRES_DB: ledger
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required (see .env.example)}
+    ports:
+      - '5432:5432'
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U supercool -d ledger']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+volumes:
+  db_data:
