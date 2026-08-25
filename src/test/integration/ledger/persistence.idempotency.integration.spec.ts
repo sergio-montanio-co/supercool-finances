@@ -11,7 +11,12 @@ import {
   inTransaction,
   truncateAll,
 } from '../helpers/database';
-import { USD, account, balancedTransfer, seedAccounts } from '../helpers/fixtures';
+import {
+  USD,
+  account,
+  balancedTransfer,
+  seedAccounts,
+} from '../helpers/fixtures';
 
 const KEY = 'idem-key-transfer-1';
 const REQUEST_HASH = 'sha256:aaaa';
@@ -140,7 +145,10 @@ describe('Persistence — Idempotency', () => {
     const unitOfWork = new PostgresUnitOfWork(dataSource);
 
     await unitOfWork.withTransaction((context) =>
-      seedAccounts(context, [account(DEBIT_ACCOUNT, USD), account(CREDIT_ACCOUNT, USD)]),
+      seedAccounts(context, [
+        account(DEBIT_ACCOUNT, USD),
+        account(CREDIT_ACCOUNT, USD),
+      ]),
     );
 
     const entry = balancedTransfer({

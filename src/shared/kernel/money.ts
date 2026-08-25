@@ -44,9 +44,7 @@ export class Money {
     return new Money(0n, currency);
   }
 
-  /**
-   * Accepts string not number cause pression can be lost while JSON.parsing
-   */
+  // Accepts string not number cause pression can be lost while JSON.parsing
   static fromDecimalString(value: string, currency: Currency): Money {
     return new Money(
       parseScaledDecimal(value, currency.decimalPlaces),

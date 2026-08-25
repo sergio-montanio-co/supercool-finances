@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { config as loadDotenv } from 'dotenv';
@@ -15,7 +15,7 @@ import { ENV_FILES } from '../../../shared/config/env.loader';
  */
 
 const PROJECT_ROOT = join(__dirname, '..', '..', '..', '..');
-const SCHEMA_FILE = join(PROJECT_ROOT, 'migrations', '001_initial_schema.sql');
+const MIGRATIONS_DIR = join(PROJECT_ROOT, 'migrations');
 
 const DEFAULT_URL = 'postgresql://supercool:changeme@localhost:5432/ledger';
 
@@ -30,6 +30,7 @@ for (const path of ENV_FILES) {
 export const LEDGER_TABLES = [
   'idempotency_records',
   'postings',
+  'fx_quotes',
   'journal_entries',
   'account_balances',
   'accounts',
@@ -51,8 +52,17 @@ export function maintenanceDatabaseUrl(): string {
   return url.toString();
 }
 
+/**
+ * Every migration, concatenated in filename order — the same order a deployment
+ * applies them in. Read from disk rather than listed here so a new migration is
+ * picked up by the suite without a second place to remember to update.
+ */
 export function schemaSql(): string {
-  return readFileSync(SCHEMA_FILE, 'utf8');
+  return readdirSync(MIGRATIONS_DIR)
+    .filter((file) => file.endsWith('.sql'))
+    .sort()
+    .map((file) => readFileSync(join(MIGRATIONS_DIR, file), 'utf8'))
+    .join('\n');
 }
 
 export interface TestDataSourceOptions {

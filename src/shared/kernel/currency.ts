@@ -1,9 +1,3 @@
-/**
- * Thrown by {@link Currency.fromCode} for a code outside the registry.
- *
- * @public part of the kernel's contract: callers catch this to tell an
- * unsupported currency apart from other failures.
- */
 export class UnsupportedCurrencyError extends Error {
   constructor(readonly code: string) {
     super(`Unsupported currency: ${code}`);

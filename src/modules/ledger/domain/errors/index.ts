@@ -102,7 +102,6 @@ export class UnknownAccountError extends DomainError {
   }
 }
 
-
 /**
  * A value read back from storage is not one the domain recognises.
  *
@@ -142,5 +141,62 @@ export class LedgerIntegrityError extends DomainError {
   readonly code = 'LEDGER_INTEGRITY_VIOLATION';
   constructor(message: string, details: Record<string, unknown> = {}) {
     super(message, details);
+  }
+}
+
+export class InsufficientFundsError extends DomainError {
+  readonly code = 'INSUFFICIENT_FUNDS';
+  constructor(accountId: string, available: string, requested: string) {
+    super(
+      `Account ${accountId} has ${available} available and cannot fund ${requested}`,
+      { accountId, available, requested },
+    );
+  }
+}
+
+export class SameAccountTransferError extends DomainError {
+  readonly code = 'SAME_ACCOUNT_TRANSFER';
+  constructor(accountId: string) {
+    super(
+      `Source and destination are the same account (${accountId}); a transfer must move value between two accounts`,
+      { accountId },
+    );
+  }
+}
+
+export class IdempotencyConflictError extends DomainError {
+  readonly code = 'IDEMPOTENCY_CONFLICT';
+  constructor(key: string) {
+    super(
+      `Idempotency key ${key} was already used with a different request payload`,
+      { key },
+    );
+  }
+}
+
+export class IdempotentRequestInFlightError extends DomainError {
+  readonly code = 'IDEMPOTENT_REQUEST_IN_FLIGHT';
+  constructor(key: string) {
+    super(
+      `A request with idempotency key ${key} is still being processed; retry shortly`,
+      { key },
+    );
+  }
+}
+
+export class EntryNotFoundError extends DomainError {
+  readonly code = 'ENTRY_NOT_FOUND';
+  constructor(entryId: string) {
+    super(`Journal entry ${entryId} does not exist`, { entryId });
+  }
+}
+
+export class EntryAlreadyReversedError extends DomainError {
+  readonly code = 'ENTRY_ALREADY_REVERSED';
+  constructor(entryId: string) {
+    super(
+      `Journal entry ${entryId} has already been reversed; a correction cannot itself be corrected twice`,
+      { entryId },
+    );
   }
 }

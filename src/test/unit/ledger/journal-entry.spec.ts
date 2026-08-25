@@ -8,7 +8,7 @@ import {
   UnbalancedEntryError,
   EntryTooSmallError,
 } from '@/modules/ledger/domain/errors';
-import { createUsdToMxnFxEntry } from '../fixtures/entries';
+import { createUsdToMxnFxEntry } from '../../fixtures/entries';
 import { Money } from '@/shared/kernel/money';
 import { Currency } from '@/shared/kernel/currency';
 

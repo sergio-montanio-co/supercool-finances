@@ -19,9 +19,7 @@ export function powerOfTen(exponent: number): bigint {
   return 10n ** BigInt(exponent);
 }
 
-/**
- * Converts a decimal in text to a scaled integer representation.
- */
+// Converts a decimal in text to a scaled integer representation.
 export function parseScaledDecimal(value: string, scale: number): bigint {
   const match = DECIMAL_PATTERN.exec(value.trim());
   if (!match) {
@@ -45,9 +43,7 @@ export function parseScaledDecimal(value: string, scale: number): bigint {
   return sign ? -magnitude : magnitude;
 }
 
-/**
- * Inverse of parseScaledDecimal
- */
+// Inverse of parseScaledDecimal
 export function formatScaledDecimal(
   scaledValue: bigint,
   scale: number,
@@ -62,11 +58,6 @@ export function formatScaledDecimal(
   return `${prefix}${digits.slice(0, -scale)}.${digits.slice(-scale)}`;
 }
 
-/**
- * Architectual decision: I'll be dividing with half-even rounding
- * draws go to the nearest even number. Avoiding acumulating rounding
- * errors over millions of transactions.
- */
 export function divideWithHalfEven(
   numerator: bigint,
   denominator: bigint,

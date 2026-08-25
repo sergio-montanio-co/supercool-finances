@@ -21,7 +21,8 @@
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:arch": "depcruise src --config .dependency-cruiser.js",
-    "test:dead-code": "knip"
+    "test:dead-code": "knip",
+    "test:concurrency": "jest --config ./jest.integration.config.js --runInBand --testPathPatterns concurrency"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.1",

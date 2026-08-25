@@ -7,22 +7,14 @@ import {
   PostingRow,
 } from '@/modules/ledger/infrastructure/persistence/mappers/journal-entry.mapper';
 import {
+  EntryAlreadyReversedError,
   IncompleteExchangeRateError,
   NonPositiveAmountError,
 } from '@/modules/ledger/domain/errors';
 
-/** Postgres SQLSTATE for check_violation. */
 const CHECK_VIOLATION = '23514';
+const UNIQUE_VIOLATION = '23505';
 
-/**
- * Turns a driver failure into a domain error.
- *
- * SQLSTATE 23514 covers every CHECK in the schema, so the constraint name is
- * what carries the meaning. Note which one is absent: the per-currency balance
- * trigger is deferred to COMMIT, so it never surfaces here — the unit of work
- * translates that one. A driver error escaping this function unchanged would
- * be an infrastructure leak into the use case.
- */
 function translateWriteFailure(error: unknown, entryId: string): unknown {
   const driverError = error as { code?: string; constraint?: string };
 
@@ -35,6 +27,15 @@ function translateWriteFailure(error: unknown, entryId: string): unknown {
       case 'fx_fields_together':
         return new IncompleteExchangeRateError(entryId);
     }
+  }
+
+  if (
+    driverError?.code === UNIQUE_VIOLATION &&
+    driverError.constraint === 'journal_entries_reversed_once'
+  ) {
+    // The partial unique index on reversal_of is what makes "reverse once" a
+    // property of the data rather than a race between two callers.
+    return new EntryAlreadyReversedError(entryId);
   }
 
   return error;
@@ -155,6 +156,16 @@ export class PostgresJournalRepository implements JournalRepository {
       [id],
     );
     return JournalEntryMapper.toDomain(entryRows[0], postingRows);
+  }
+
+  async hasReversal(entryId: string): Promise<boolean> {
+    const rows: { exists: boolean }[] = await this.queryRunner.query(
+      `SELECT EXISTS (
+                SELECT 1 FROM journal_entries WHERE reversal_of = $1
+            ) AS exists`,
+      [entryId],
+    );
+    return rows[0].exists;
   }
 
   async findByAccount(

@@ -114,7 +114,13 @@ ENTRY · FX_TRANSFER · USD/MXN 17.00000000
 ```
 
 The two clearing accounts do **not** cancel each other out, and that is
-correct: their net cross-currency imbalance *is* the bank's FX position.
+correct: their net cross-currency imbalance *is* the bank's FX position. After
+this entry the desk holds 100 USD and is short 1,700 MXN; revaluing that
+position against the market is where an FX gain or loss comes from.
+
+Clearing accounts are modelled as **liabilities, not assets**. They record what
+the desk is holding on each side of an exchange, not cash the bank owns — the
+cash never moved, it is still in settlement.
 
 The inverse case is explicitly covered by tests — debiting 100 USD and
 crediting 100 MXN is rejected, even though the numbers match if you ignore
@@ -135,6 +141,56 @@ constructed, and again in the database at `COMMIT`.
   `toEntryType` and `toDirection` refuse anything the domain does not
   recognise. A row written around the model fails loudly instead of becoming
   an entity in an impossible state.
+
+---
+
+## Use cases
+
+Commands live in `application/commands`, queries in `application/queries`.
+They are plain classes with constructor-injected ports: no decorators, no
+framework imports, so they can be exercised without booting anything.
+
+| Command | What it does |
+|---|---|
+| `PostTransfer` | Moves an amount between two accounts in one currency |
+| `PostFxTransfer` | Moves value across currencies: one entry, four postings, two balanced blocks |
+| `PostCashMovement` | Deposits and withdrawals — the same movement mirrored, so they share a handler |
+| `ReverseEntry` | Records the opposite of an entry; the original is never touched |
+
+Every command follows the same order inside its transaction, and the order is
+the design:
+
+```
+1. claim the idempotency key   concurrent duplicates serialise here, before
+                               any work is done
+2. build the entry             pure; a malformed request fails before a single
+                               row is touched
+3. lock the balances           in the deterministic order the entry itself
+                               provides, so cross transfers cannot deadlock
+4. plan                        every "may this money move" rule, on values
+                               that are now locked
+5. append, then apply          the entry is the record; the balance is a
+                               projection kept in step with it
+```
+
+Swapping 3 and 4 would be a check-then-act race: a balance read without holding
+its lock can be stale by the time the decision uses it.
+
+Steps 1 and 4 are shared rather than repeated. `runOnce` implements the
+idempotency protocol once for every command — including the case that is
+otherwise always forgotten, the same key arriving with a different payload.
+`planEntry` is a pure domain service that takes the accounts and balances
+already read and returns the signed movements, or refuses: frozen account,
+wrong currency, insufficient funds. Because it touches no IO, its rules are
+covered exhaustively by unit tests that run in milliseconds.
+
+Amounts cross the boundary as decimal **strings**. A JSON number has already
+lost precision by the time the handler sees it.
+
+For an FX transfer the received amount is computed from the sent amount and the
+rate rather than accepted from the caller: taking both sides from the request
+would mean two sources of truth for one number, and the one that disagreed
+would be the customer's.
 
 ---
 
@@ -212,6 +268,19 @@ so a database that still rejects one means the model was bypassed. That is a
 
 <!-- Pending to update: outbox, hash chain, reconciliation -->
 
+### Known limitation: reversals and spent funds
+
+A reversal restores balances by posting the opposite of the original entry, so
+it is refused when the counterparty no longer holds the funds. That is
+defensible for an internal correction and wrong for a dispute: a chargeback is
+a correction of the bank's own record and should be allowed to overdraw the
+counterparty, leaving a negative balance to chase.
+
+Fixing it properly means reversals bypass the overdraft rule while ordinary
+movements do not, which is a policy decision rather than a code change — so it
+is named here and covered by a test that documents the current behaviour rather
+than left to be discovered.
+
 ### Known limitation: hot system accounts
 
 FX clearing and settlement accounts participate in every exchange, so their
@@ -245,6 +314,14 @@ Each row is a promise, the mechanism behind it, and the test that proves it.
 | No precision loss crossing the driver | `BIGINT` columns read as strings and converted with `BigInt()`, never `Number()` | `integration/ledger/persistence.balances.integration.spec.ts` |
 | Balances are verifiable | Materialised balance can be recomputed from postings and compared | `integration/ledger/persistence.balances.integration.spec.ts` |
 
+| No overdraft under contention | Balances are locked before they are read, so the decision to allow a movement is made on a value nobody else can change | `integration/ledger/transfer.concurrency.integration.spec.ts` |
+| No lost updates | 50 concurrent transfers each apply exactly once | same |
+| An entry is reversed at most once | Checked in the handler before any balance is read, so an ordinary second attempt gets a clear answer; a partial unique index on `reversal_of` catches two callers racing | `integration/ledger/use-cases.integration.spec.ts` |
+| Rejected attempts leave nothing behind | 150 racing callers against 100.00 of funds: exactly 100 succeed, 50 are refused, and no partial entry survives | same |
+| The whole book balances after concurrent writes | Global trial balance per currency is zero once the dust settles | same |
+| A retry never moves money twice | The second call returns the first call's entry id from the stored result | same |
+| Every movement rule is covered | `planEntry` is pure, so frozen accounts, currency mismatches and overdrafts are exhaustively unit tested | `unit/ledger/posting.service.spec.ts` |
+
 <!-- Pending to update: at-least-once delivery, tamper evidence,
      reconciliation, authz, rate limiting, graceful shutdown -->
 
@@ -265,11 +342,18 @@ src/
 │   └── exchange-rate.ts              directed rate, fixed scale
 │
 └── modules/ledger/
+    ├── application/                  use cases — plain classes, no framework
+    │   ├── idempotency.ts            runOnce: the protocol every command shares
+    │   ├── commands/                 transfer, fx-transfer, cash-movement,
+    │   │                             reverse-entry
+    │   └── queries/                  balance, statement
+    │
     ├── domain/                       the accounting context — pure TypeScript
     │   ├── value-objects/direction.ts
     │   ├── entities/                 posting, account, journal-entry
     │   ├── services/
-    │   │   └── double-entry.validator.ts   THE INVARIANT
+    │   │   ├── double-entry.validator.ts   THE INVARIANT
+    │   │   └── posting.service.ts          may this money move?
     │   ├── ports/                    account, journal, balance, idempotency,
     │   │                             unit-of-work
     │   └── errors/                   domain errors with stable codes
@@ -281,13 +365,16 @@ src/
         └── repositories/             account, journal, balance
 
 src/test/
-├── unit/    integration/    fixtures/
+├── fixtures/       pure builders, shared by every suite
+├── unit/           domain, no IO
+└── integration/    real Postgres
+    └── helpers/    database setup, assertions, seeding
 ```
 
 `shared/kernel` holds concepts any context could use — money, currency, rate.
 `modules/ledger/domain` holds concepts that only exist in a ledger — account,
-posting, entry. Dependencies always point inward: `infrastructure` knows
-`domain`, never the reverse.
+posting, entry. Dependencies always point inward: `infrastructure` and
+`application` know `domain`, never the reverse.
 
 <!-- Pending to update: application/, iam/, fx/, reconciliation/,
      infra/terraform/, web/ -->
@@ -299,6 +386,7 @@ posting, entry. Dependencies always point inward: `infrastructure` knows
 ```bash
 yarn test:unit          # pure domain, no IO
 yarn test:integration   # real Postgres; requires `make up && make migrate`
+yarn test:concurrency   # the racing subset of the integration suite, on its own
 yarn test:arch          # dependency-cruiser: layering rules
 yarn test:dead-code     # knip: unused files, exports, dependencies
 ```
@@ -308,6 +396,12 @@ what a unit test structurally cannot: that the database rejects what it should,
 that a rollback leaves no trace, and that connections return to the pool on
 failure. They run against a dedicated database recreated from the real
 migration on every run, single-threaded with truncation between specs.
+
+The concurrency suite is the one the locking strategy exists for. It runs real
+overlapping transactions against real rows with a pool of 25 connections — with
+a pool of one it would pass without proving anything — and asserts that no
+balance goes negative, no update is lost, and the trial balance still nets to
+zero afterwards.
 
 The last two commands are tests of the codebase rather than of its behaviour.
 `test:arch` protects the design — it fails if the domain imports the framework,

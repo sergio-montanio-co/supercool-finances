@@ -1,4 +1,4 @@
-/** A rejected operation: a domain error, or a driver error carrying a SQLSTATE. */
+// A rejected operation: a domain error, or a driver error carrying a SQLSTATE.
 export interface RejectionError extends Error {
   code?: string;
 }
@@ -19,5 +19,5 @@ export async function captureError(
   throw new Error('Expected the operation to be rejected, but it succeeded');
 }
 
-/** Postgres SQLSTATE for check_violation, which is what the guard triggers raise. */
+// Postgres SQLSTATE for check_violation, which is what the guard triggers raise.
 export const CHECK_VIOLATION = '23514';
