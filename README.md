@@ -16,12 +16,15 @@ Requires **Node 20+** and **Docker**.
 ```bash
 cp .env.example .env
 yarn install
+yarn keys                  # RSA keypair for signing and verifying tokens
 
 yarn test:unit             # pure domain, no IO, no Docker needed
 
 make up                    # Postgres 16, waits for healthcheck
 make migrate               # schema, triggers and constraints
 yarn test:integration      # real database
+
+yarn start:dev             # the API on http://localhost:3000
 
 yarn test:arch             # the domain may not import the framework
 yarn test:dead-code        # unused files, exports and dependencies
@@ -30,7 +33,7 @@ yarn test:dead-code        # unused files, exports and dependencies
 The domain suite runs without a database at all. That separation is the point
 of the hexagonal boundary, not an accident.
 
-<!-- Pending to update: make seed, make demo, e2e -->
+<!-- Pending to update: make seed, make demo -->
 
 ---
 
@@ -194,6 +197,85 @@ would be the customer's.
 
 ---
 
+## HTTP API
+
+URI-versioned under `/v1`. Every route requires a bearer token except the demo
+token endpoint.
+
+| Method | Path | Purpose |
+|---|---|---|
+| `POST` | `/v1/auth/tokens` | Demo-mode only; stands in for an identity provider |
+| `POST` | `/v1/transfers` | Same-currency transfer |
+| `POST` | `/v1/transfers/fx` | Cross-currency transfer |
+| `POST` | `/v1/transfers/reversals` | Reverse an entry |
+| `POST` | `/v1/accounts/:id/deposits` | Deposit |
+| `POST` | `/v1/accounts/:id/withdrawals` | Withdrawal |
+| `GET` | `/v1/accounts/:id/balance` | Current balance |
+| `GET` | `/v1/accounts/:id/statement` | Entries that touched the account |
+
+**Tokens are RS256.** Verification needs only the public key, so a service that
+checks tokens never has to hold the power to mint them. The accepted algorithm
+is pinned on verification rather than read from the token — accepting whatever
+a token declares is how `alg: none` and HS256-with-the-public-key attacks work.
+
+**Every write requires an `Idempotency-Key` header.** The server does not
+generate one: a key the client did not choose cannot survive the client
+retrying, which is the only case it exists for.
+
+**Ownership is checked before the handler runs.** A route declares which
+request fields must belong to the caller (`@OwnedAccounts('fromAccountId')`)
+and the guard verifies them against the token subject. A missing account and
+someone else's account both answer `403` — distinguishing them would let a
+caller enumerate which accounts exist.
+
+**Amounts cross the wire as decimal strings.** A JSON number has already been
+through a float by the time the handler sees it.
+
+Unknown properties are rejected rather than stripped: a caller sending a field
+we do not understand is a caller we do not understand.
+
+### Errors
+
+Responses follow [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem
+details, served as `application/problem+json`:
+
+```json
+{
+  "type": "/errors/insufficient-funds",
+  "title": "Insufficient funds",
+  "status": 422,
+  "detail": "Account customer:sergio:USD has 10.00 available and cannot fund 25.00",
+  "instance": "/v1/transfers",
+  "traceId": "3f9c1e2a-..."
+}
+```
+
+The domain throws meaning; one table in `ProblemDetailsFilter` decides how the
+web expresses it. Domain code never mentions a status code.
+
+| Domain error | Status | What it means |
+|---|---|---|
+| `NON_POSITIVE_AMOUNT` | 400 | Amount was zero or negative |
+| `INVALID_EXCHANGE_RATE` | 400 | Rate was zero, negative, or too precise |
+| `INVALID_ACCOUNT_REFERENCE` | 400 | Account id was blank |
+| `UNKNOWN_ACCOUNT` | 404 | No such account |
+| `ENTRY_NOT_FOUND` | 404 | No such entry |
+| `ACCOUNT_FROZEN` / `ACCOUNT_CLOSED` | 409 | Account cannot receive postings |
+| `ENTRY_ALREADY_REVERSED` | 409 | A reversal already exists |
+| `IDEMPOTENT_REQUEST_IN_FLIGHT` | 409 | Same key still executing; retry shortly |
+| `INSUFFICIENT_FUNDS` | 422 | Balance would go negative |
+| `CURRENCY_MISMATCH` / `CURRENCY_NOT_ACCEPTED` | 422 | Wrong currency for the account |
+| `SAME_ACCOUNT_TRANSFER` | 422 | Source equals destination |
+| `IDEMPOTENCY_CONFLICT` | 422 | Same key, different payload |
+| `UNBALANCED_ENTRY`, `LEDGER_INTEGRITY_VIOLATION`, `INVALID_STORED_VALUE` | 500 | An invariant was bypassed — the caller did nothing wrong |
+
+A 5xx carries no `detail`. The trace id is enough to find the request in the
+logs, and an internal message is not the client's to read. An unmapped code
+defaults to 500 and logs a warning: a gap in our thinking should not be
+reported as the caller's mistake.
+
+---
+
 ## Persistence
 
 ### Two layers of defence
@@ -322,8 +404,13 @@ Each row is a promise, the mechanism behind it, and the test that proves it.
 | A retry never moves money twice | The second call returns the first call's entry id from the stored result | same |
 | Every movement rule is covered | `planEntry` is pure, so frozen accounts, currency mismatches and overdrafts are exhaustively unit tested | `unit/ledger/posting.service.spec.ts` |
 
-<!-- Pending to update: at-least-once delivery, tamper evidence,
-     reconciliation, authz, rate limiting, graceful shutdown -->
+| Nobody moves someone else's money | Ownership guard resolves the accounts named by the route and compares them to the token subject before the handler runs | `e2e/authorization.e2e-spec.ts` |
+| Tokens cannot be forged with a public key | RS256 with the algorithm pinned on verification, plus issuer and audience checks | `e2e/authentication.e2e-spec.ts` |
+| Unknown input is rejected, not ignored | `ValidationPipe` with `whitelist` and `forbidNonWhitelisted`; amounts are decimal strings, never numbers | `e2e/validation.e2e-spec.ts` |
+| One caller cannot exhaust the service | Rate limiting tracked by token subject when authenticated, by IP otherwise | `e2e/rate-limit.e2e-spec.ts` |
+| Failures never leak internals | RFC 9457 problem details; 5xx responses carry a trace id and nothing else | `e2e/errors.e2e-spec.ts` |
+
+<!-- Pending to update: at-least-once delivery, tamper evidence, reconciliation -->
 
 ---
 
@@ -334,13 +421,17 @@ migrations/
 └── 001_initial_schema.sql            tables, triggers, constraints
 
 src/
-├── shared/kernel/                    generic financial primitives
+├── shared/
+│   ├── http/                         problem details, request correlation
+│   └── kernel/                       generic financial primitives
 │   ├── decimal.ts                    parsing, formatting, half-even division
 │   ├── domain-error.ts               error base with stable machine code
 │   ├── currency.ts                   ISO currency + decimal exponent
-│   ├── money.ts                      exact amounts over bigint
-│   └── exchange-rate.ts              directed rate, fixed scale
+│       ├── money.ts                   exact amounts over bigint
+│       ├── exchange-rate.ts           directed rate, fixed scale
+│       └── ports/                     clock, id generator
 │
+├── modules/iam/                      identity: RS256 tokens, auth guard
 └── modules/ledger/
     ├── application/                  use cases — plain classes, no framework
     │   ├── idempotency.ts            runOnce: the protocol every command shares
@@ -358,6 +449,7 @@ src/
     │   │                             unit-of-work
     │   └── errors/                   domain errors with stable codes
     │
+    ├── infrastructure/http/          controllers, DTOs, ownership guard
     └── infrastructure/persistence/   adapters — the only place SQL lives
         ├── unit-of-work.postgres.ts  transaction boundary
         ├── idempotency.store.ts      claim / complete / replay / conflict
@@ -367,8 +459,10 @@ src/
 src/test/
 ├── fixtures/       pure builders, shared by every suite
 ├── unit/           domain, no IO
-└── integration/    real Postgres
-    └── helpers/    database setup, assertions, seeding
+├── integration/    real Postgres, real repositories
+│   └── helpers/    database setup, assertions, seeding
+└── e2e/            the assembled app over supertest
+    └── helpers/    app bootstrap, ledger seeding
 ```
 
 `shared/kernel` holds concepts any context could use — money, currency, rate.
@@ -376,8 +470,7 @@ src/test/
 posting, entry. Dependencies always point inward: `infrastructure` and
 `application` know `domain`, never the reverse.
 
-<!-- Pending to update: application/, iam/, fx/, reconciliation/,
-     infra/terraform/, web/ -->
+<!-- Pending to update: fx/, reconciliation/, infra/terraform/, web/ -->
 
 ---
 
@@ -387,6 +480,7 @@ posting, entry. Dependencies always point inward: `infrastructure` and
 yarn test:unit          # pure domain, no IO
 yarn test:integration   # real Postgres; requires `make up && make migrate`
 yarn test:concurrency   # the racing subset of the integration suite, on its own
+yarn test:e2e           # the real HTTP surface over supertest
 yarn test:arch          # dependency-cruiser: layering rules
 yarn test:dead-code     # knip: unused files, exports, dependencies
 ```
@@ -396,6 +490,12 @@ what a unit test structurally cannot: that the database rejects what it should,
 that a rollback leaves no trace, and that connections return to the pool on
 failure. They run against a dedicated database recreated from the real
 migration on every run, single-threaded with truncation between specs.
+
+The e2e suite drives the assembled application: every module, guard, filter
+and middleware `main.ts` wires. The only substitution is the connection, so a
+run can never reach the development database. It is where the error contract is
+verified — that a failure is `application/problem+json`, that its `traceId`
+matches the response header, and that a 5xx says nothing else.
 
 The concurrency suite is the one the locking strategy exists for. It runs real
 overlapping transactions against real rows with a pool of 25 connections — with
@@ -408,13 +508,11 @@ The last two commands are tests of the codebase rather than of its behaviour.
 persistence, or a row type. `test:dead-code` fails on files, exports or
 dependencies nothing reaches.
 
-<!-- Pending to update: concurrency, e2e -->
-
 ---
 
 ## AI usage
 
 See [AI_USAGE.md](AI_USAGE.md).
 
-<!-- Pending to update: error matrix, caching strategy, deployment,
+<!-- Pending to update: caching strategy, deployment,
      trade-offs and deliberate scope cuts -->

@@ -606,3 +606,44 @@ One thing the request implied but didn't cover: `schemaSql()` was hardcoded to `
 Verified against the running Postgres container in a scratch DB: both migrations apply clean, and each constraint rejects what it should — duplicate consuming entry, `expires_at = quoted_at`, `USD→USD`, zero rate, unknown entry FK — while two *unconsumed* quotes for the same pair insert fine. `yarn test:integration` passes 19/19. `yarn lint` fails, but with 17 pre-existing errors in other files; zero are in `database.ts`.
 
 ---
+
+## Session Entry
+
+PROMPT:
+Create src/test/e2e/helpers/app.ts exporting createTestApp(): it builds the
+Nest application from AppModule with Test.createTestingModule, applies the same
+global pipes, filter and versioning that main.ts does, and returns { app,
+dataSource, issueToken(subject) }. Add jest.e2e.config.js mirroring
+jest.integration.config.js but with testRegex '.*\.e2e-spec\.ts$' and a
+globalSetup that recreates the test database from migrations/. Add the npm
+script "test:e2e".
+
+OUTPUT:
+
+Files changed during this interaction:
+- `ocs/home-assesment/ai-sessions.md`
+- `jest.e2e.config.js`
+- `src/test/e2e/`
+
+Claude response:
+Done. Three changes, all verified working against the real database.
+
+**`src/test/e2e/helpers/app.ts`** — `createTestApp()` builds the app from `AppModule` via `Test.createTestingModule`, then applies exactly what `main.ts` applies: `helmet()`, URI versioning with `defaultVersion: '1'`, and the same `ValidationPipe` (`whitelist`, `forbidNonWhitelisted`, `transform`, no implicit conversion). The `ProblemDetailsFilter` needs no re-registration — it's an `APP_FILTER` provider inside `AppModule`, so it's already part of the module under test.
+
+The one substitution is the connection: `DATA_SOURCE` (src/modules/ledger/ledger.tokens.ts) is overridden with `createTestDataSource()` from the integration helpers, so an e2e run can't reach the dev database regardless of `.env`. `issueToken(subject)` mints via `TokenService` directly with the same claims `POST /v1/auth/tokens` issues, so specs authenticate without `DEMO_MODE=true`.
+
+One thing worth flagging: the hand-rolled `DATA_SOURCE` provider has no lifecycle hook, so `app.close()` would have left the pool open and hung Jest. The helper attaches `onModuleDestroy` to the resolved instance (Nest checks for that method on provider instances at shutdown), making `await ctx.app.close()` sufficient teardown. That's a small piece of cleverness — the alternative was making every spec remember `await dataSource.destroy()`.
+
+**`jest.e2e.config.js`** — mirrors `jest.integration.config.js` with `testRegex: '.*\\.e2e-spec\\.ts$'`. It points `globalSetup` at the existing `test/integration/helpers/global-setup.ts` rather than duplicating it: that file already drops and recreates `<db>_test` from every `.sql` in `migrations/` in filename order, which is precisely what was asked for, and one bootstrap is one place to keep correct.
+
+**`package.json`** — added `"test:e2e": "jest --config ./jest.e2e.config.js --runInBand"`.
+
+Verified: `tsc --noEmit` clean, eslint clean, and a throwaway smoke spec (since deleted) passed 3/3 — a 401 came back as `application/problem+json` with an `x-request-id` header, an `issueToken` bearer got past the guard, and `current_database()` confirmed `_test`. Jest exited on its own, so the pool teardown fires. `yarn test` still passes 116/116 and skips e2e files automatically, since `.e2e-spec.ts` doesn't match the unit suite's `.*\.spec\.ts$` regex.
+
+Two notes I left alone rather than silently changing:
+- The throttler is live in e2e (`RATE_LIMIT_MAX`, default 100/60s per app instance). A spec firing a lot of requests could hit it. I didn't relax it, since rate limiting is real behavior someone may want to assert on.
+- e2e and integration share the `<db>_test` database, so don't run the two scripts concurrently.
+
+I did not touch `docs/home-assesment/ai-sessions.md` — CLAUDE.md reserves it for the session-logging mechanism.
+
+---

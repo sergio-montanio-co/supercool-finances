@@ -7,7 +7,7 @@ DB_SERVICE ?= db
 POSTGRES_USER ?= supercool
 POSTGRES_DB ?= ledger
 
-.PHONY: up down logs psql reset test
+.PHONY: up down logs psql reset test keys serve
 
 ## Start the database in the background and wait until it is healthy.
 up:
@@ -33,3 +33,11 @@ reset:
 ## Run the test suite.
 test:
 	yarn test
+
+## Generate the RSA keypair the API signs and verifies tokens with.
+keys:
+	node scripts/generate-keys.js
+
+## Run the API against the local database.
+serve:
+	yarn start:dev
