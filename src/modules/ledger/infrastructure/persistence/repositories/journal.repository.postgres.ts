@@ -2,6 +2,15 @@ import { QueryRunner } from 'typeorm';
 import { JournalRepository } from '@/modules/ledger/domain/ports/journal.repository';
 import { JournalEntry } from '@/modules/ledger/domain/entities/journal-entry';
 import {
+  ChainVerification,
+  GENESIS_HASH,
+  SealableEntry,
+  SealedRecord,
+  chainHash,
+  sealableFromEntry,
+  verifyChain,
+} from '@/modules/ledger/domain/services/hash-chain';
+import {
   JournalEntryMapper,
   JournalEntryRow,
   PostingRow,
@@ -11,6 +20,10 @@ import {
   IncompleteExchangeRateError,
   NonPositiveAmountError,
 } from '@/modules/ledger/domain/errors';
+
+// One arbitrary but fixed key. Every append takes it, which is what gives
+// the chain a single, ordered tail.
+const CHAIN_LOCK_KEY = 8_270_144_501;
 
 const CHECK_VIOLATION = '23514';
 const UNIQUE_VIOLATION = '23505';
@@ -49,6 +62,18 @@ export class PostgresJournalRepository implements JournalRepository {
     const postingRows = JournalEntryMapper.toPostingRows(entry);
 
     try {
+      // Serialises appends against each other so two entries cannot claim the
+      // same predecessor. Released at commit. See the throughput note in the
+      // README: this is the cost of a single chain.
+      await this.queryRunner.query('SELECT pg_advisory_xact_lock($1)', [
+        CHAIN_LOCK_KEY,
+      ]);
+
+      const tail: { hash: string | null }[] = await this.queryRunner.query(
+        `SELECT hash FROM journal_entries ORDER BY sequence DESC LIMIT 1`,
+      );
+      const previousHash = tail[0]?.hash ?? GENESIS_HASH;
+      const hash = chainHash(previousHash, sealableFromEntry(entry));
       await this.queryRunner.query(
         `INSERT INTO journal_entries (
                     id,
@@ -60,7 +85,9 @@ export class PostgresJournalRepository implements JournalRepository {
                     fx_rate_scaled,
                     fx_from,
                     fx_to,
-                    reversal_of
+                    reversal_of,
+                    prev_hash,
+                    hash
                 )
                 VALUES (
                     $1,
@@ -72,7 +99,9 @@ export class PostgresJournalRepository implements JournalRepository {
                     $7,
                     $8,
                     $9,
-                    $10
+                    $10,
+                    $11,
+                    $12
                 )`,
         [
           entryRow.id,
@@ -85,6 +114,8 @@ export class PostgresJournalRepository implements JournalRepository {
           entryRow.fx_from,
           entryRow.fx_to,
           entryRow.reversal_of,
+          previousHash,
+          hash,
         ],
       );
 
@@ -156,6 +187,75 @@ export class PostgresJournalRepository implements JournalRepository {
       [id],
     );
     return JournalEntryMapper.toDomain(entryRows[0], postingRows);
+  }
+
+  async verifyHashChain(): Promise<ChainVerification> {
+    const rows: {
+      id: string;
+      type: string;
+      occurred_at: Date;
+      actor_id: string;
+      reference: string | null;
+      fx_rate_scaled: string | null;
+      reversal_of: string | null;
+      sequence: string;
+      prev_hash: string;
+      hash: string;
+    }[] = await this.queryRunner.query(
+      `SELECT id, type, occurred_at, actor_id, reference,
+              fx_rate_scaled, reversal_of, sequence, prev_hash, hash
+         FROM journal_entries
+        ORDER BY sequence`,
+    );
+    if (rows.length === 0) return { entriesVerified: 0, breaks: [] };
+
+    const postingRows: {
+      entry_id: string;
+      account_id: string;
+      direction: string;
+      amount_minor: string;
+      currency: string;
+    }[] = await this.queryRunner.query(
+      `SELECT entry_id, account_id, direction, amount_minor, currency
+         FROM postings
+        WHERE entry_id = ANY($1)
+        ORDER BY entry_id, position`,
+      [rows.map((row) => row.id)],
+    );
+
+    const byEntry = new Map<string, SealableEntry['postings']>();
+    for (const posting of postingRows) {
+      const sealable = {
+        accountId: posting.account_id,
+        direction: posting.direction,
+        amountMinor: posting.amount_minor,
+        currency: posting.currency,
+      };
+      const bucket = byEntry.get(posting.entry_id);
+      if (bucket) bucket.push(sealable);
+      else byEntry.set(posting.entry_id, [sealable]);
+    }
+
+    // Built from the rows, never from a rehydrated entity: rehydrating
+    // re-checks the invariant, and a tampered entry is precisely the one that
+    // no longer satisfies it.
+    const sealed: SealedRecord[] = rows.map((row) => ({
+      entry: {
+        id: row.id,
+        type: row.type,
+        occurredAt: new Date(row.occurred_at).toISOString(),
+        actorId: row.actor_id,
+        reference: row.reference ?? '',
+        reversalOf: row.reversal_of ?? '',
+        exchangeRateScaled: row.fx_rate_scaled ?? '',
+        postings: byEntry.get(row.id) ?? [],
+      },
+      sequence: Number(row.sequence),
+      previousHash: row.prev_hash,
+      hash: row.hash,
+    }));
+
+    return verifyChain(sealed);
   }
 
   async hasReversal(entryId: string): Promise<boolean> {

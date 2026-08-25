@@ -348,7 +348,56 @@ not into a validation error. The domain refuses to build an unbalanced entry,
 so a database that still rejects one means the model was bypassed. That is a
 `LedgerIntegrityError`: a 5xx and a page, not a message for a customer.
 
-<!-- Pending to update: outbox, hash chain, reconciliation -->
+### Events: a transactional outbox
+
+The event that says an entry was posted is written in the same transaction as
+the entry itself. There is no window where money moved and nobody was told, or
+where somebody was told and the money did not move — the two commit together or
+neither does.
+
+A worker claims due rows with `FOR UPDATE SKIP LOCKED`, so several workers can
+run at once: each takes rows the others are not holding rather than queueing
+behind them. A failed delivery backs off exponentially and is retried; after
+five attempts it is **parked**, not dropped — an event nobody can deliver is an
+operational problem to look at, not garbage to discard.
+
+Delivery is therefore **at-least-once**: a consumer can see the same event
+twice after a retry and must be idempotent. Exactly-once across a process
+boundary is not something a database transaction can give you.
+
+Publishing goes through an `EventPublisher` port; the shipped adapter writes to
+the log. Swapping it for SNS or Kafka is a one-line provider change.
+
+Dispatching is a poll, not logical replication. It is the simplest thing that
+is correct, and the only mechanism a reviewer has to trust is a `SELECT`.
+
+### Tamper evidence: a hash chain
+
+Each entry stores the hash of its predecessor and its own hash over a canonical
+rendering of its content. Two different attacks produce two different failures,
+and the verifier reports them separately:
+
+- **`CONTENT_ALTERED`** — a row no longer matches its own hash. Somebody edited
+  an entry.
+- **`LINK_BROKEN`** — a row no longer matches its predecessor's hash. Somebody
+  removed or reordered one.
+
+This survives what the append-only triggers cannot: an attacker with database
+access can `ALTER TABLE ... DISABLE TRIGGER` and edit freely, but cannot
+recompute every subsequent hash without the whole chain agreeing. The
+integration suite does exactly that — disables the triggers, tampers, and
+verifies that the chain notices.
+
+#### Known limitation: the chain is a single serialisation point
+
+Appending takes an advisory lock so two entries cannot claim the same
+predecessor. Correct, but it means every write in the service serialises on one
+lock, which caps throughput regardless of how unrelated two transfers are.
+
+The usual answer is to stop chaining per entry: seal batches asynchronously, or
+chain per shard and anchor the shards to each other periodically. That was out
+of scope here; the synchronous chain is simpler to demonstrate and the cost is
+named rather than hidden.
 
 ### Known limitation: reversals and spent funds
 
@@ -395,6 +444,11 @@ Each row is a promise, the mechanism behind it, and the test that proves it.
 | Driver failures do not leak | Check violations are translated to domain errors by constraint name; the deferred one becomes `LedgerIntegrityError` at commit | `integration/ledger/persistence.invariants.integration.spec.ts` |
 | No precision loss crossing the driver | `BIGINT` columns read as strings and converted with `BigInt()`, never `Number()` | `integration/ledger/persistence.balances.integration.spec.ts` |
 | Balances are verifiable | Materialised balance can be recomputed from postings and compared | `integration/ledger/persistence.balances.integration.spec.ts` |
+| Nobody is told about money that did not move | The outbox event is written in the entry's transaction, so a rollback takes both | `integration/ledger/outbox.integration.spec.ts` |
+| Delivery survives a broken broker | Exponential backoff and retry; parked after five attempts rather than dropped | `integration/ledger/outbox.integration.spec.ts` |
+| An event is not published twice | Claimed rows are marked delivered in the same transaction | `integration/ledger/outbox.integration.spec.ts` |
+| An edited row is detectable | Each entry hashes its content and its predecessor; the verifier separates an altered entry from a removed one | `integration/ledger/hash-chain.integration.spec.ts` |
+| Even with the triggers disabled | The suite disables the append-only triggers, tampers, and the chain still reports the break | `integration/ledger/hash-chain.integration.spec.ts` |
 
 | No overdraft under contention | Balances are locked before they are read, so the decision to allow a movement is made on a value nobody else can change | `integration/ledger/transfer.concurrency.integration.spec.ts` |
 | No lost updates | 50 concurrent transfers each apply exactly once | same |
@@ -410,7 +464,7 @@ Each row is a promise, the mechanism behind it, and the test that proves it.
 | One caller cannot exhaust the service | Rate limiting tracked by token subject when authenticated, by IP otherwise | `e2e/rate-limit.e2e-spec.ts` |
 | Failures never leak internals | RFC 9457 problem details; 5xx responses carry a trace id and nothing else | `e2e/errors.e2e-spec.ts` |
 
-<!-- Pending to update: at-least-once delivery, tamper evidence, reconciliation -->
+<!-- Pending to update: reconciliation -->
 
 ---
 
@@ -444,12 +498,14 @@ src/
     │   ├── entities/                 posting, account, journal-entry
     │   ├── services/
     │   │   ├── double-entry.validator.ts   THE INVARIANT
-    │   │   └── posting.service.ts          may this money move?
+    │   │   ├── posting.service.ts          may this money move?
+    │   │   └── hash-chain.ts               tamper evidence
     │   ├── ports/                    account, journal, balance, idempotency,
     │   │                             unit-of-work
     │   └── errors/                   domain errors with stable codes
     │
     ├── infrastructure/http/          controllers, DTOs, ownership guard
+    ├── infrastructure/outbox/        worker, dispatcher, publisher adapter
     └── infrastructure/persistence/   adapters — the only place SQL lives
         ├── unit-of-work.postgres.ts  transaction boundary
         ├── idempotency.store.ts      claim / complete / replay / conflict

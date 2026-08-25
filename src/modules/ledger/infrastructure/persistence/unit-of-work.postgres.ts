@@ -10,6 +10,7 @@ import { PostgresAccountRepository } from './repositories/account.repository.pos
 import { PostgresJournalRepository } from './repositories/journal.repository.postgres';
 import { PostgresBalanceRepository } from './repositories/balance.repository.postgres';
 import { PostgresIdempotencyStore } from './idempotency.store';
+import { PostgresOutboxRepository } from './repositories/outbox.repository.postgres';
 
 /** Postgres SQLSTATE for check_violation. */
 const CHECK_VIOLATION = '23514';
@@ -36,6 +37,7 @@ export class PostgresUnitOfWork implements UnitOfWork {
         journal: new PostgresJournalRepository(runner),
         balances: new PostgresBalanceRepository(runner),
         idempotency: new PostgresIdempotencyStore(runner),
+        outbox: new PostgresOutboxRepository(runner),
       };
 
       const result = await work(context);

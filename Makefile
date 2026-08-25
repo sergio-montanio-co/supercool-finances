@@ -7,7 +7,7 @@ DB_SERVICE ?= db
 POSTGRES_USER ?= supercool
 POSTGRES_DB ?= ledger
 
-.PHONY: up down logs psql reset test keys serve
+.PHONY: up down logs psql reset test keys serve migrate
 
 ## Start the database in the background and wait until it is healthy.
 up:
@@ -41,3 +41,10 @@ keys:
 ## Run the API against the local database.
 serve:
 	yarn start:dev
+
+## Apply every migration, in order, to the development database.
+migrate:
+	@for file in migrations/*.sql; do \
+		echo "applying $$file"; \
+		$(COMPOSE) exec -T $(DB_SERVICE) psql -v ON_ERROR_STOP=1 -U $(POSTGRES_USER) -d $(POSTGRES_DB) < $$file || exit 1; \
+	done

@@ -9,6 +9,7 @@ import { Posting } from '../../domain/entities/posting';
 import { SameAccountTransferError } from '../../domain/errors';
 import { UnitOfWork } from '../../domain/ports/unit-of-work';
 import { planEntry } from '../../domain/services/posting.service';
+import { entryPosted } from '../events';
 import { IdempotentOutcome, runOnce } from '../idempotency';
 import { MoneyInput } from './post-transfer';
 
@@ -89,6 +90,7 @@ export class PostFxTransferHandler {
         const plan = planEntry(entry, accounts, balances);
 
         await context.journal.append(entry);
+        await context.outbox.enqueue(entryPosted(entry, this.ids.next()));
         await context.balances.applyDeltas(plan.deltas);
 
         return {

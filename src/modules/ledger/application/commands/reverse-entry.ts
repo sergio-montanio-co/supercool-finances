@@ -7,6 +7,7 @@ import {
 } from '../../domain/errors';
 import { UnitOfWork } from '../../domain/ports/unit-of-work';
 import { planEntry } from '../../domain/services/posting.service';
+import { entryPosted } from '../events';
 import { IdempotentOutcome, runOnce } from '../idempotency';
 
 export interface ReverseEntryCommand {
@@ -61,6 +62,7 @@ export class ReverseEntryHandler {
         const plan = planEntry(reversal, accounts, balances);
 
         await context.journal.append(reversal);
+        await context.outbox.enqueue(entryPosted(reversal, this.ids.next()));
         await context.balances.applyDeltas(plan.deltas);
 
         return {

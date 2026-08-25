@@ -15,8 +15,16 @@ import { AccountsController } from './infrastructure/http/accounts.controller';
 import { AccountOwnershipGuard } from './infrastructure/http/guards/account-ownership.guard';
 import { TransfersController } from './infrastructure/http/transfers.controller';
 import type { UnitOfWork } from './domain/ports/unit-of-work';
+import { LoggingEventPublisher } from './infrastructure/outbox/logging-publisher';
+import { OutboxDispatcher } from './infrastructure/outbox/outbox.dispatcher';
 import { PostgresUnitOfWork } from './infrastructure/persistence/unit-of-work.postgres';
-import { CLOCK, DATA_SOURCE, ID_GENERATOR, UNIT_OF_WORK } from './ledger.tokens';
+import {
+  CLOCK,
+  DATA_SOURCE,
+  EVENT_PUBLISHER,
+  ID_GENERATOR,
+  UNIT_OF_WORK,
+} from './ledger.tokens';
 
 // Handlers are plain classes, so they are wired by factory rather than by
 // decorator. Nothing in application/ imports the framework.
@@ -43,6 +51,8 @@ import { CLOCK, DATA_SOURCE, ID_GENERATOR, UNIT_OF_WORK } from './ledger.tokens'
       useFactory: (dataSource: DataSource) =>
         new PostgresUnitOfWork(dataSource),
     },
+    { provide: EVENT_PUBLISHER, useClass: LoggingEventPublisher },
+    OutboxDispatcher,
     { provide: CLOCK, useClass: SystemClock },
     { provide: ID_GENERATOR, useClass: UuidGenerator },
     AccountOwnershipGuard,

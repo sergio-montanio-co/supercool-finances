@@ -28,6 +28,7 @@ for (const path of ENV_FILES) {
 
 /** Every table the ledger owns, ordered so a truncate reads top-down. */
 export const LEDGER_TABLES = [
+  'outbox_events',
   'idempotency_records',
   'postings',
   'fx_quotes',
