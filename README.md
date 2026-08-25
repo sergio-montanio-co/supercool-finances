@@ -1,98 +1,178 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# SuperCool Ledger
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+A multi-currency ledger service built on immutable double-entry accounting.
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+Every movement of money is recorded as a balanced journal entry that cannot be
+modified or deleted. An account balance is not a field that gets updated — it
+is the projection of its postings. That makes the system verifiable: at any
+moment the whole book can be recomputed from scratch and checked.
 
-## Description
+---
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+## Run it
 
-## Project setup
+Requires **Node 20+**. No database or Docker needed to run the domain and its
+tests — that is the point of the hexagonal boundary, not an accident.
 
 ```bash
-$ yarn install
+npm install
+npm run test:unit    # full domain suite, under 2s
 ```
 
-## Compile and run the project
+<!-- Pending to update: make up / make test / make migrate once persistence lands -->
+
+---
+
+## Architecture
+
+**One deployable service, internally a hexagonal modular monolith.**
+
+The brief suggests microservices. A ledger is a *consistency boundary*: the
+double-entry invariant must hold atomically. Splitting accounts and entries
+into separate services would force distributed transactions or compensating
+sagas — and a compensating saga in a ledger means there is an instant where
+the books do not balance. That is not an acceptable intermediate state in
+accounting; it is a wrong book.
+
+So the correct service boundary is *the ledger as a whole*, with hard internal
+module boundaries so a future split has its seam already drawn.
+
+Everything under `src/shared/kernel/` and `src/modules/*/domain/` is plain
+TypeScript — no framework, no ORM, no HTTP. See
+[ADR-001](docs/adr/20260822-192512-modular-monolith.md).
+
+<!-- Pending to update: automated architecture test, deployment topology -->
+
+---
+
+## Domain model
+
+### Customer balances are liabilities
+
+A customer deposit gives the bank an asset (cash) and a debt (it owes the
+customer). So **increasing a customer balance is a credit**, not a debit.
+
+| Type | Normal balance | Example |
+|---|---|---|
+| `ASSET` | Debit | `system:settlement:USD` |
+| `LIABILITY` | Credit | `customer:{id}:USD` |
+| `EQUITY` | Credit | Bank capital |
+| `REVENUE` | Credit | `system:fx_revenue:MXN` |
+| `EXPENSE` | Debit | Third-party fees |
+
+That whole table collapses into `normalBalanceOf()` and one method:
+`Account.signedDelta()` returns the amount when a posting lands on the
+account's normal side, and its negative otherwise.
+
+### The invariant: entries balance per currency, not in total
+
+```
+for every currency c in the entry:
+    Σ debits(c) === Σ credits(c)
+```
+
+Adding 100 USD to 1,700 MXN means nothing — different units. A currency
+exchange is therefore one entry with four postings and two independently
+balanced blocks:
+
+```
+ENTRY · FX_TRANSFER · USD/MXN 17.00000000
+
+  USD BLOCK
+    DEBIT    customer:sergio:USD          100.00     liability ↓
+    CREDIT   system:fx_clearing:USD       100.00
+    Σ debits 100.00 === Σ credits 100.00             balances
+
+  MXN BLOCK
+    DEBIT    system:fx_clearing:MXN     1,700.00
+    CREDIT   customer:sergio:MXN        1,700.00     liability ↑
+    Σ debits 1,700.00 === Σ credits 1,700.00         balances
+```
+
+The two clearing accounts do **not** cancel each other out, and that is
+correct: their net cross-currency imbalance *is* the bank's FX position.
+
+The inverse case is explicitly covered by tests — debiting 100 USD and
+crediting 100 MXN is rejected, even though the numbers match if you ignore
+currency.
+
+### Three rules worth stating
+
+- **Posting amounts are always positive.** Direction carries the sign. Signed
+  amounts would let a −100 debit and a 100 credit balance by accident.
+- **History is never rewritten.** A correction is a new reversal entry.
+  Flipping every posting preserves balance as a property of the model.
+- **Creating is not rehydrating.** `open()` applies creation rules;
+  `rehydrate()` restores stored state, so a closed account does not come back
+  active. `JournalEntry.rehydrate()` re-validates the invariant on read as
+  defence against rows altered outside the application.
+
+---
+
+## Guarantees
+
+Each row is a promise, the mechanism behind it, and the test that proves it.
+
+| Guarantee | Mechanism | Evidence |
+|---|---|---|
+| No cent drift | `Money` over `bigint` minor units; decimal strings in, never `number`; half-even rounding | `unit/kernel/money.spec.ts` |
+| No currency mixing | One account, one currency; cross-currency operations throw `CurrencyMismatchError` | `unit/kernel/money.spec.ts` |
+| Correct precision per currency | `Currency` carries its decimal exponent — USD 2, JPY 0; nothing assumes ×100 | `unit/kernel/money.spec.ts` |
+| Impossible rates rejected | `ExchangeRate` validates positivity and scale, and carries its direction | `unit/kernel/exchange-rate.spec.ts` |
+| Books always balance, per currency | Invariant asserted before construction — an unbalanced `JournalEntry` cannot exist in memory | `unit/ledger/journal-entry.spec.ts` |
+| Sign lives in direction | `Posting` rejects zero and negative amounts | `unit/ledger/posting.spec.ts` |
+| Immutable history | Entries and postings frozen; corrections are reversals | `unit/ledger/journal-entry.spec.ts` |
+| Deadlock-free by construction | `involvedAccountIds()` returns a deterministic order for row locking | `unit/ledger/journal-entry.spec.ts` |
+
+<!-- Pending to update: concurrency, idempotency, at-least-once delivery,
+     tamper evidence, reconciliation, authz, rate limiting, graceful shutdown -->
+
+---
+
+## Project structure
+
+```
+src/
+├── shared/kernel/                    generic financial primitives
+│   ├── decimal.ts                    parsing, formatting, half-even division
+│   ├── domain-error.ts               error base with stable machine code
+│   ├── currency.ts                   ISO currency + decimal exponent
+│   ├── money.ts                      exact amounts over bigint
+│   └── exchange-rate.ts              directed rate, fixed scale
+│
+└── modules/ledger/domain/            the accounting context
+    ├── value-objects/                direction, account type and status
+    ├── entities/                     posting, account, journal-entry
+    ├── services/
+    │   └── double-entry.validator.ts THE INVARIANT
+    └── errors/                       domain errors with stable codes
+
+test/
+├── unit/kernel/    unit/ledger/    fixtures/
+```
+
+`shared/kernel` holds concepts any context could use — money, currency, rate.
+`modules/ledger/domain` holds concepts that only exist in a ledger — account,
+posting, entry. Dependencies always point inward.
+
+<!-- Pending to update: application/, infrastructure/, iam/, fx/,
+     reconciliation/, infra/terraform/, web/ -->
+
+---
+
+## Testing
 
 ```bash
-# development
-$ yarn run start
-
-# watch mode
-$ yarn run start:dev
-
-# production mode
-$ yarn run start:prod
+npm run test:unit    # pure domain, no IO
 ```
 
-## Run tests
+<!-- Pending to update: integration, concurrency, e2e, arch, dead-code -->
 
-```bash
-# unit tests
-$ yarn run test
+---
 
-# e2e tests
-$ yarn run test:e2e
+## AI usage
 
-# test coverage
-$ yarn run test:cov
-```
+See [AI_USAGE.md](AI_USAGE.md).
 
-## Deployment
-
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
-
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
-
-```bash
-$ yarn install -g @nestjs/mau
-$ mau deploy
-```
-
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
-
-## Resources
-
-Check out a few resources that may come in handy when working with NestJS:
-
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
-
-## Support
-
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
-
-## Stay in touch
-
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
-
-## License
-
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+<!-- Pending to update: error matrix, caching strategy, deployment,
+     trade-offs and deliberate scope cuts -->

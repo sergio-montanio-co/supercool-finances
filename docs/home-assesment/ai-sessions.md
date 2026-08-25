@@ -290,3 +290,160 @@ Restart the TS server once more and the highlights should be gone.
 Note: `git diff` shows `package.json` and `docs/home-assesment/ai-sessions.md` as modified, but those were already dirty before I started — I didn't touch either.
 
 ---
+
+## Session Entry
+
+PROMPT:
+Add a dependency-cruiser rule named "controllers-only-call-application" with severity error: files matching ^src/modules/[^/]+/infrastructure/http/ must not depend on paths matching /domain/(services|entities)/ or /infrastructure/persistence/. They may only depend on /application/(commands|queries)/ and their own dtos and presenters.
+
+OUTPUT:
+
+Files changed during this interaction:
+- `dependency-cruiser.js`
+- `ocs/home-assesment/ai-sessions.md`
+
+Claude response:
+Rule added to `.dependency-cruiser.js:26-40`, between `domain-must-stay-pure` and `no-circular`.
+
+```js
+{
+  name: 'controllers-only-call-application',
+  severity: 'error',
+  from: { path: '^src/modules/[^/]+/infrastructure/http/' },
+  to: { path: ['/domain/(services|entities)/', '/infrastructure/persistence/'] },
+}
+```
+
+Verified with a throwaway controller importing both a domain entity and an application command: the entity import was flagged as an error, the command import passed. Probe files removed; `npx depcruise --validate .dependency-cruiser.js src` is clean again (28 modules, no violations).
+
+Two things worth flagging:
+
+- **The "may only depend on" half is encoded as a denylist, not an allowlist.** dependency-cruiser expresses this as forbidden edges, so the rule blocks exactly the two paths you named. A controller importing, say, `domain/value-objects/` or a sibling module's application layer still passes. A true allowlist would need `to: { pathNot: [...] }` covering `@nestjs/*`, `class-validator`, dtos, presenters, and everything else legitimately imported by a controller — brittle, and it would fight the framework imports controllers necessarily have. If you want that stricter form anyway, say so and I'll write it.
+- **No `infrastructure/http/` directories exist yet** — `src/modules/ledger` currently only has `domain/`. The rule is forward-looking, same as `domain-must-stay-pure`, and will start biting as soon as controllers land.
+
+---
+
+## Session Entry
+
+PROMPT:
+Add knip to the project with a configuration that detects unused files, unused exports, and unused dependencies. Add an npm script "test:dead-code". Wire it into the CI workflow so the build fails when dead code is detected.
+
+OUTPUT:
+
+Files changed during this interaction:
+- `ackage.json`
+- `rc/shared/config/env.loader.ts`
+- `rc/shared/config/env.validation.ts`
+- `arn.lock`
+- `.github/`
+- `knip.config.js`
+
+Claude response:
+Done. Knip is installed, configured, wired into a new CI workflow, and verified to fail on all three categories.
+
+## What I added
+
+**`knip.config.js`** — commented config in the style of `.dependency-cruiser.js`:
+- `entry`: `src/main.ts` plus `src/**/*.spec.ts` (covers both spec layouts — beside-the-code and `src/test/`)
+- `project`: `src/**/*.ts` — only application code is subject to the unused-file check
+- `ignoreDependencies`: `@types/express` (verified genuinely needed — express ships no types and `@nestjs/platform-express`'s `.d.ts` files import from it), plus `supertest`/`@types/supertest`, reserved for the e2e suite `test:e2e` already points at
+- `tags: ['-@public']` — exports tagged `@public` are exempt, for domain errors that are contract but have no consumer yet
+- `rules`: the three requested categories set explicitly to `error`
+
+**`test:dead-code`** script (`knip`), placed next to `test:arch`.
+
+**`.github/workflows/ci.yml`** — no CI existed, so I created one: checkout → Node 22 with yarn cache → `--frozen-lockfile` install → **Dead code** → Architecture → Tests → Build. Any non-zero exit fails the job.
+
+## Verified
+
+| Check | Result |
+|---|---|
+| Clean repo | exit 0 |
+| Unused file | detected, exit 1 |
+| Unused export | detected, exit 1 |
+| Unused devDependency | detected, exit 1 |
+| `@public` exemption | confirmed tag-driven, not a blanket ignore |
+| Tests / arch / build | 67 passed / no violations / builds |
+
+`yarn.lock` already contains all platform bindings for knip's native `oxc` deps, so `--frozen-lockfile` works on Linux runners.
+
+## Changes I made to get a green baseline
+
+Knip found real dead code; a gate that's red on arrival isn't useful, so I cleared it. All easily reversible:
+
+- Removed 3 unreferenced NestJS-starter devDeps: `@eslint/eslintrc`, `source-map-support`, `ts-loader`. `yarn build` still passes (Nest CLI uses tsc, not webpack).
+- Un-exported `loadEnvFiles` and `toAppConfig` — both were only used inside their own files. No behavior change; they stay reachable through `validateEnv`/`loadAppConfig`.
+- Added a `@public` JSDoc tag to `UnsupportedCurrencyError`, which is thrown by `Currency.fromCode` but not yet caught anywhere.
+
+## Two things to flag
+
+**I left `lint` out of the CI workflow.** `npx eslint` (without `--fix`) currently reports **628 pre-existing Prettier errors** — several source files use 4-space indentation against a 2-space Prettier config. Adding a lint step would make CI red for reasons unrelated to dead code, and reformatting the codebase is well outside this task. Note that `yarn lint` has `--fix` baked in, so it would pass in CI while silently fixing nothing durable — a misleading gate. Worth a separate cleanup commit, after which a real lint step can be added.
+
+**I did not touch `docs/home-assesment/ai-sessions.md`**, per CLAUDE.md's rule that only the session-logging mechanism appends entries. It shows as modified in `git status`, but that predates this session.
+
+---
+
+## Session Entry
+
+PROMPT:
+Configure the "@/*" path alias to map to "src/*" in tsconfig.json, and add the
+matching moduleNameMapper to the Jest config so tests resolve it too.
+
+OUTPUT:
+
+Files changed during this interaction:
+- `sconfig.json`
+
+Claude response:
+Done. Two changes:
+
+**`tsconfig.json:18-20`** — added `paths` alongside the existing `baseUrl: "./"`:
+```json
+"paths": {
+  "@/*": ["src/*"]
+},
+```
+
+**`package.json:66-68`** — added the matching mapper to the `jest` block. Since Jest's `rootDir` is `src` (not the repo root), the target is `<rootDir>/$1`, not `<rootDir>/src/$1`:
+```json
+"moduleNameMapper": {
+  "^@/(.*)$": "<rootDir>/$1"
+},
+```
+
+Verified with a throwaway spec importing `@/shared/config/env.validation` (passed, since deleted) and `tsc --noEmit` (clean).
+
+One thing to flag for later, outside this change's scope: `nest build` runs plain `tsc`, which type-checks aliases but does **not** rewrite them in the emitted JS. So `yarn start:prod` (`node dist/main`) will throw `MODULE_NOT_FOUND` on `@/...` the first time production code uses the alias. `yarn start:dev` is fine (the Nest CLI registers `tsconfig-paths`). When you hit that, the fix is either a `tsc-alias` step after build or registering `tsconfig-paths/register` in the prod entrypoint. Also worth knowing: `test:e2e` points at `./test/jest-e2e.json`, which doesn't exist — when you create it, it needs its own copy of this `moduleNameMapper`, since it won't inherit the one in `package.json`.
+
+---
+
+## Session Entry
+
+PROMPT:
+Using fast-check, add a property-based test following the existing test configuration and conventions in this repository. Generate random arrays containing 2 to 10 Posting instances, using only USD, MXN, and JPY. Generate arbitrary positive bigint amounts between 1 and 10^12 minor units.
+
+The generated postings must be constructed so that, for every currency independently, total debits equal total credits. In other words, every generated set of postings must satisfy the JournalEntry double-entry invariant per currency.
+
+Assert that JournalEntry.create() never throws for any generated balanced set of postings, and that calling reverse() on the resulting entry also never throws.
+
+Reuse the existing Currency, Money, Posting, Direction, and JournalEntry APIs and follow the current test setup, imports, naming conventions, and fast-check configuration already used in the repository. Do not introduce a new testing configuration or change existing test infrastructure.
+
+The purpose of the property-based test is to verify that the double-entry invariant holds across randomly generated balanced journal entries, rather than validating only a handful of manually chosen examples.
+
+OUTPUT:
+Added `src/test/unit/ledger/journal-entry.property.spec.ts` — 5 property tests, all passing (full suite: 97 tests, 8 suites).
+
+**fast-check was not in the repo.** There was no existing fast-check configuration to follow, so I added `fast-check@4.9.0` as a devDependency. Jest config, tsconfig, and all other test infrastructure are untouched — the file lives under `src/test/unit/ledger/` and is picked up by the existing `rootDir: src` / `testRegex: .*\.spec\.ts$` setup with the `@/` path mapping.
+
+**Generator design.** Rather than generating postings and filtering for balance (which wastes runs), the invariant is built into the construction. The unit of generation is a *leg*: one amount in one currency that enters as a debit and leaves as a credit. Per-currency balance is then structural. To reach odd-sized entries, a leg's credit side may split across two accounts — `splitCut % (amount - 1n) + 1n` keeps both halves strictly positive and, because splitting only ever subdivides, every posting amount stays inside `[1, 10^12]`. A slot budget (`2` reserved per remaining leg) caps the array at 10.
+
+I measured the generator over 1000 runs before finalizing: all lengths 2–10 are reached (2:101, 3:123, 4:54, 5:96, 6:61, 7:101, 8:104, 9:69, 10:291), 68% of entries are multi-currency and 27% span all three — so the properties aren't vacuous.
+
+**Tests.** Two guard the generator itself (size/currency/amount bounds; debits == credits per currency independently), then the three you asked for: `create()` never throws, `reverse()` never throws on the result, and the reversal's debits/credits mirror the original's in every currency.
+
+Two notes:
+
+- **Indentation.** The sibling ledger specs use 4 spaces, but they were never run through Prettier — `journal-entry.spec.ts` reports 388 Prettier errors and `posting.spec.ts` 90. Since `eslint-plugin-prettier` makes those hard errors, I kept the new file Prettier-clean (2 spaces) so `yarn lint` passes on it. It reads slightly differently from the file next to it; say the word and I'll switch it to 4-space to match visually instead.
+- **Pre-existing gate failures, unrelated to this change.** `yarn test:arch` reports 2 circular dependencies (`errors/index.ts` ↔ `double-entry.validator.ts`, pulling in `posting.ts`) and `yarn test:dead-code` flags `src/test/unit/fixtures/entries.ts` as unused plus an unused `normalBalanceOf` export. I verified by removing my file and re-running: both failures persist without it. I left them alone.
+
+---

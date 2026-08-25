@@ -24,6 +24,21 @@ module.exports = {
       },
     },
     {
+      name: 'controllers-only-call-application',
+      severity: 'error',
+      comment:
+        'HTTP controllers are a delivery mechanism: they may only reach into the application ' +
+        'layer (/application/commands/ and /application/queries/) plus their own dtos and ' +
+        'presenters. Reaching straight into domain services/entities or into persistence ' +
+        'bypasses the use cases and leaks the model into the transport layer.',
+      from: {
+        path: '^src/modules/[^/]+/infrastructure/http/',
+      },
+      to: {
+        path: ['/domain/(services|entities)/', '/infrastructure/persistence/'],
+      },
+    },
+    {
       name: 'no-circular',
       severity: 'error',
       comment: 'Circular dependencies make modules impossible to reason about in isolation.',

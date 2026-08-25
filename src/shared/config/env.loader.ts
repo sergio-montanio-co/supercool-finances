@@ -10,7 +10,7 @@ import { validateEnv } from './env.validation';
 export const ENV_FILES = ['.env.local', '.env'] as const;
 
 /** Populates `process.env` from the `.env` files, without overriding what is already set. */
-export function loadEnvFiles(): void {
+function loadEnvFiles(): void {
   for (const path of ENV_FILES) {
     loadDotenv({ path, override: false, quiet: true });
   }

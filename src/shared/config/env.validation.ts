@@ -79,7 +79,7 @@ export function parseEnv(raw: Record<string, unknown>): Env {
 }
 
 /** Maps flat env vars onto the grouped, domain-shaped {@link AppConfig}. */
-export function toAppConfig(env: Env): AppConfig {
+function toAppConfig(env: Env): AppConfig {
   return {
     nodeEnv: env.NODE_ENV,
     isProduction: env.NODE_ENV === 'production',
