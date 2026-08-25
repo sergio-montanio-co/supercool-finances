@@ -39,6 +39,21 @@ module.exports = {
       },
     },
     {
+      name: 'no-persistence-shapes-in-domain',
+      severity: 'error',
+      comment:
+        'Row types and mappers describe the database schema (snake_case columns, driver ' +
+        'string types). They belong to the persistence adapter. A domain that imports them ' +
+        'knows what the tables look like, which is exactly what the hexagonal boundary exists ' +
+        'to prevent.',
+      from: {
+        path: '^src/modules/[^/]+/domain/',
+      },
+      to: {
+        path: '/mappers/',
+      },
+    },
+    {
       name: 'no-circular',
       severity: 'error',
       comment: 'Circular dependencies make modules impossible to reason about in isolation.',

@@ -447,3 +447,120 @@ Two notes:
 - **Pre-existing gate failures, unrelated to this change.** `yarn test:arch` reports 2 circular dependencies (`errors/index.ts` ↔ `double-entry.validator.ts`, pulling in `posting.ts`) and `yarn test:dead-code` flags `src/test/unit/fixtures/entries.ts` as unused plus an unused `normalBalanceOf` export. I verified by removing my file and re-running: both failures persist without it. I left them alone.
 
 ---
+
+## Session Entry
+
+PROMPT:
+I want you to implement the integration tests for the ledger persistence layer.
+
+The integration test directory already exists at /test/integration. Use the existing tests and structure there as the reference for conventions, fixtures, helpers, database setup, and testing style.
+
+Implement exactly these test cases:
+
+Persistence — Append-only
+
+* UPDATE on journal_entries is rejected by the database.
+* DELETE on postings is rejected by the database.
+
+Persistence — Database invariants
+
+* Inserting unbalanced postings fails at COMMIT, not before.
+* A journal entry with a single posting is rejected.
+* A four-posting FX journal entry is accepted.
+
+Persistence — Unit of Work
+
+* An error inside the transaction leaves no trace in any table.
+* The connection is returned to the pool even when an error occurs.
+
+Persistence — Balances
+
+* The materialized balance matches the balance recalculated from postings.
+* lockAndRead throws when any requested account does not exist.
+
+Persistence — Idempotency
+
+* The same idempotency key with the same payload returns REPLAY.
+* The same idempotency key with a different payload returns CONFLICT.
+
+Requirements:
+
+* Use the real repositories, Unit of Work, and PostgreSQL. Do not mock these components.
+* Follow the existing patterns and helpers in /test/integration.
+* Keep tests deterministic and isolated from each other.
+* Verify that behavior occurs at the correct layer. For example, an unbalanced journal must fail at COMMIT, not during the INSERT.
+* Do not modify production code unless it is strictly necessary to make the tests possible. If the implementation does not support one of these requirements, stop and explain the issue instead of arbitrarily changing the design.
+* Do not add additional test cases yet. Implement exactly the cases listed above.
+* Run the integration test suite when finished and fix any issues caused by the tests.
+
+When finished, give me a brief summary of:
+
+1. Files created or modified.
+2. Tests implemented.
+3. Integration test results.
+4. Any issues or design decisions that required attention.
+
+OUTPUT:
+
+Files changed during this interaction:
+- `ocs/home-assesment/ai-sessions.md`
+- `EADME.md`
+- `rc/modules/ledger/domain/entities/journal-entry.ts`
+- `rc/modules/ledger/domain/entities/posting.ts`
+- `rc/modules/ledger/domain/services/double-entry.validator.ts`
+- `rc/modules/ledger/domain/value-objects/direction.ts`
+- `rc/shared/kernel/currency.ts`
+- `rc/shared/kernel/decimal.ts`
+- `rc/shared/kernel/domain-error.ts`
+- `rc/shared/kernel/exchange-rate.ts`
+- `rc/shared/kernel/money.ts`
+- `rc/test/unit/exchange-rate.spec.ts`
+- `rc/test/unit/fixtures/entries.ts`
+- `rc/test/unit/ledger/journal-entry.spec.ts`
+- `rc/test/unit/ledger/posting.spec.ts`
+- `rc/test/unit/money.spec.ts`
+- `jest.integration.config.js`
+- `src/test/integration/`
+
+Claude response:
+All green. Here's the summary.
+
+## 1. Files created / modified
+
+**Created**
+- `src/test/integration/helpers/database.ts` — test-DB URL resolution (`<db>_test`), `.env` loading, DataSource factory (with pool-size knob), `truncateAll`, `countRows`, `inTransaction`
+- `src/test/integration/helpers/global-setup.ts` — drops/recreates `ledger_test` and applies `migrations/001_initial_schema.sql` once per run
+- `src/test/integration/helpers/fixtures.ts` — accounts, balanced transfer, 4-posting FX transfer, `deltasFor`, `seedAccounts`
+- `src/test/integration/helpers/assertions.ts` — `captureError` (fails loudly if nothing throws), `CHECK_VIOLATION`
+- `src/test/integration/ledger/persistence.{append-only,invariants,unit-of-work,balances,idempotency}.integration.spec.ts`
+- `jest.integration.config.js` — `maxWorkers: 1`, `globalSetup`, `*.integration.spec.ts` only
+
+**Modified**
+- `package.json` — added `test:integration` script; `testPathIgnorePatterns` so `yarn test` stays DB-free; added `pg` + `@types/pg`
+- `yarn.lock`
+
+**No production code was changed for the tests.**
+
+## 2. Tests implemented (11, exactly the listed cases)
+
+Append-only: UPDATE on `journal_entries` rejected · DELETE on `postings` rejected. Invariants: unbalanced postings accepted on INSERT and rejected at COMMIT · single-posting entry rejected · 4-posting FX entry accepted. Unit of Work: error leaves no trace in any table · connection returned to the pool on error. Balances: materialized balance equals recompute-from-postings · `lockAndRead` throws `UnknownAccountError`. Idempotency: same key + same payload → `REPLAY` · same key + different payload → `CONFLICT`.
+
+## 3. Results
+
+```
+Integration:  5 suites, 11 tests passed
+Unit:         8 suites, 97 tests passed
+tsc --noEmit: clean    eslint on src/test/integration: clean
+```
+Verified reproducible after `DROP DATABASE ledger_test`. I also ran a negative control (broke an assertion, confirmed it fails) so the fast runtime isn't hiding no-ops.
+
+## 4. Issues that needed attention
+
+- **`/test/integration` doesn't exist.** The directory is `src/test/integration` and it was **empty** — no fixtures, helpers, or DB setup to copy. I followed the unit-test conventions instead (`@/` imports, `Money`/`Currency` fixtures, describe/it style) and built the DB scaffolding from scratch.
+- **Prerequisites were missing:** the `pg` driver wasn't installed, and the schema had never been applied to any database. Added `pg`; `globalSetup` now builds `ledger_test` from the migration file.
+- **Dead error mapping in `PostgresJournalRepository.append`.** It catches SQLSTATE `23514` and throws `UnbalancedJournalEntryError` — but `postings_entry_must_balance` is `DEFERRABLE INITIALLY DEFERRED`, so it fires at COMMIT inside `PostgresUnitOfWork`, never during `append`. The balance violation surfaces as a raw TypeORM `QueryFailedError` out of `withTransactions`. The tests assert the actual behaviour (SQLSTATE at commit). Worth deciding whether the UoW should translate it, or the repository should drop the unreachable catch.
+- **`IdempotencyStore` has no completion API** — only `claim()`. To reach `REPLAY` the test marks the record `COMPLETED` with SQL, with a comment saying the application layer will own that. Also, the store isn't reachable from `LedgerContext`, so it's constructed directly from a `QueryRunner`.
+- **Unbalanced/single-posting entries are unbuildable through the domain** (`JournalEntry.create` rejects them), so those two specs write raw SQL by necessity — that's what makes them a test of the database as second line of defence.
+- **`yarn lint` reformatted a lot of pre-existing code.** The project's lint script runs with `--fix`, so invoking it reflowed ~19 files from 4-space to the repo's Prettier 2-space style, including your uncommitted ledger domain/infrastructure files. Whitespace only — both suites and `tsc` pass — but it's churn you didn't ask for, and the untracked files can't be restored to their prior formatting. Say the word if you want me to revert the tracked ones.
+
+---

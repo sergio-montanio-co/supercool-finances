@@ -22,9 +22,9 @@ module.exports = {
     // files import from 'express', so this is required to typecheck even though
     // nothing in `src/` imports it directly.
     '@types/express',
-    // Reserved for the e2e suite the `test:e2e` script already points at. That
-    // suite (`test/jest-e2e.json` + `*.e2e-spec.ts`) has not been written yet;
-    // drop these two entries if the e2e layer is abandoned instead.
+    // Installed for the e2e layer, which does not exist yet: there is no
+    // `test:e2e` script and no `*.e2e-spec.ts` files. Drop these two entries
+    // (and the packages) if the e2e suite is abandoned rather than written.
     'supertest',
     '@types/supertest',
   ],
