@@ -999,3 +999,101 @@ Verified: `make install` completes both installs (root already up-to-date, `web/
 One unrelated thing I noticed: there are local `package-lock.json` files at the root and in `web/` (gitignored, not in the diff) that make yarn print a mixed-package-manager warning on every install. Harmless, but deleting them would quiet it.
 
 ---
+
+## Session Entry
+
+PROMPT:
+After you helped me to fix my make file, "make test" is breaking all the tests from the web folder, pretty sure is a misconfiguration while reading the folder, please give a check
+
+OUTPUT:
+
+Files changed during this interaction:
+- `ocs/home-assesment/ai-sessions.md`
+- `akefile`
+- `.nvmrc`
+
+Claude response:
+The Makefile wasn't the problem — it just ran a suite that had never been run on this machine's Node. Here's the diagnosis.
+
+## What's actually failing
+
+`cd web && yarn test` fails identically without `make` in the picture: **15 tests across 5 files**, all of them stuck on data that never arrives (skeletons that never resolve, `Unable to find role="status"`, empty statement lists).
+
+## Root cause: Node 26
+
+Your local Node is **v26.0.0**; the repo targets **Node 22** (`.github/workflows/ci.yml` pins `node-version: 22`, `Dockerfile` uses `node:22-alpine`).
+
+The chain:
+
+1. Vitest's jsdom environment puts **jsdom's** `AbortController`/`AbortSignal` in the test global.
+2. `fetch` is still **Node's**. Through Node 24, undici accepted any object tagged `AbortSignal`; from Node 25 it does a real brand check.
+3. So `src/lib/api/client.ts:73` — `fetch(url, { signal: options.signal })` — throws before the request leaves:
+   ```
+   RequestInit: Expected signal ("AbortSignal {}") to be an instance of AbortSignal.
+   ```
+4. React Query passes a signal into every query (`queries.ts`: `queryFn: ({ signal }) => api.reconciliation(signal)`), so every cancellable **read** dies. Mutations and non-signal calls still work — which is exactly why 12 files pass and only the read-driven pages fail.
+
+I proved it by running the same suite on Node 22.20.0: **17 files, 57 tests, all passing.** Nothing in `web/src/` is wrong.
+
+## What I changed
+
+- **`.nvmrc`** (new) — pins `22`, matching CI and the Dockerfile.
+- **`Makefile`** — added a `node-version` target that `test` now depends on. Instead of 15 confusing DOM dumps, you get a one-screen explanation and a non-zero exit when Node isn't 22–24. Verified: fails loudly on 26, passes silently on 22.
+
+`make demo` is deliberately not guarded — in a real browser the signal is the browser's, so the dev server is fine on Node 26.
+
+## To get green
+
+```bash
+nvm install && nvm use   # reads the new .nvmrc
+make test
+```
+
+If it helps, I left a working Node 22 at `/private/tmp/claude-501/.../scratchpad/node-v22.20.0-darwin-arm64/bin` — putting that on `PATH` runs the full suite green right now.
+
+---
+
+## Session Entry
+
+PROMPT:
+Close enough, but remember I need that make test does all the magic, no before or after commands, so test should do nvm install && nvm use, which btw is not the right choice, if nvm is not installed a new run block appears
+
+OUTPUT:
+
+Files changed during this interaction:
+- `gitignore`
+
+Claude response:
+`make test` now does all of it — green on your Node 26, no `nvm`, no prior commands.
+
+## What I changed from the first attempt
+
+You were right on both counts: `nvm` is a shell function a recipe can't call, and it may not be installed at all. So instead of telling you to switch Node, the Makefile provisions one.
+
+**`Makefile`** — the `node-version` guard is gone. In its place:
+
+- `NODE_VERSION` is read from `.nvmrc`, so nvm users and Make pin the same number.
+- If the local Node major is 22–24, nothing happens at all — zero overhead.
+- Otherwise `make` downloads the pinned Node tarball into `.toolchain/`, **verifies it against nodejs.org's published SHASUMS256**, unpacks it, and prepends its `bin` to `PATH` via `export PATH :=`. Nothing outside the repo is touched.
+- `yarn` and `npx` resolve node through `#!/usr/bin/env node`, so they come along automatically — I checked your Homebrew yarn launcher to confirm.
+- A `bin` dir that doesn't exist yet is simply skipped by the shell, so targets that don't need Node keep working.
+- Every node-using target (`install`, `keys`, `migrate`, `seed`, `serve`, `web`, `typecheck`, all seven `test-*`) now depends on `node`, so each is a valid standalone entry point — not just `make test`.
+
+**`.nvmrc`** (new) — `22.20.0`. **`.gitignore`** — ignores `/.toolchain`.
+
+## Verified
+
+```
+rm -rf .toolchain && make test
+▸ Node v26.0.0 cannot run the web suite. Fetching Node 22.20.0 into .toolchain/ (once).
+...
+ Test Files  17 passed (17)
+      Tests  57 passed (57)
+▸ All green
+```
+
+The fetch cost ~6s once; the second run prints one dim line and moves on.
+
+Two notes: `docs/home-assesment/ai-sessions.md` shows as modified — that's the session-logging mechanism, not me. And the throwaway Node 22 I'd downloaded to the scratchpad is now redundant; `.toolchain/` supersedes it.
+
+---

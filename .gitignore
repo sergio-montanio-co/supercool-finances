@@ -70,3 +70,6 @@ crash.*.log
 # Frontend
 /web/node_modules
 /web/dist
+
+# The pinned Node the Makefile fetches when the local one cannot run the suites.
+/.toolchain
