@@ -20,7 +20,7 @@ export DATABASE_URL
 
 .DEFAULT_GOAL := help
 
-.PHONY: help env keys up down logs psql reset migrate seed serve web demo \
+.PHONY: help env install keys up down logs psql reset migrate seed serve web demo \
         test typecheck test-unit test-integration test-concurrency test-e2e \
         test-arch test-dead-code test-web
 
@@ -40,6 +40,13 @@ env:
 	else \
 	  cp .env.example .env && echo "Wrote .env from .env.example"; \
 	fi
+
+# The service and the frontend have separate lockfiles — web/ is not a yarn
+# workspace — so both need their own install.
+## Install the dependencies of the service and of the frontend.
+install:
+	@yarn install --frozen-lockfile
+	@cd web && yarn install --frozen-lockfile
 
 ## Generate the RSA keypair the API signs and verifies tokens with.
 keys:
@@ -92,7 +99,7 @@ web:
 # no way to sign in. Both servers share this recipe's process group, so Ctrl-C
 # reaches them; the trap covers being signalled another way.
 ## Everything from nothing: .env, keys, a fresh seeded database, API and UI.
-demo: env keys reset migrate seed
+demo: env install keys reset migrate seed
 	@printf '\n\033[1;32m▸ API http://localhost:$(API_PORT)  ·  UI http://localhost:$(WEB_PORT)\033[0m\n'
 	@echo "  Ctrl-C stops both."
 	@echo ""
@@ -108,7 +115,7 @@ demo: env keys reset migrate seed
 # --- verification ------------------------------------------------------------
 
 ## Everything: types, architecture, dead code, and every suite including the UI.
-test: up
+test: install up
 	@printf '\n\033[1;32m▸ %s\033[0m\n' 'Typecheck'
 	@$(MAKE) --no-print-directory typecheck
 	@printf '\n\033[1;32m▸ %s\033[0m\n' 'Architecture: the domain may not import the framework'

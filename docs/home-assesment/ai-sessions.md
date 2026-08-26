@@ -973,3 +973,29 @@ The 404-when-off case is in a **separate spec file**, `demo-tamper-disabled.e2e-
 One thing worth flagging: the demo controller is the only place outside `infrastructure/persistence/` that writes SQL, which contradicts the README's "the only place SQL lives". I kept it there deliberately — there's no use case for corrupting a ledger — and noted the exception in both the README tree and the new section rather than leaving the claim quietly false.
 
 ---
+
+## Session Entry
+
+PROMPT:
+Fix my make file, this is a simple error I found while trying to run "make demo" from a fresh environment, looks like neither the main repo and the web repo are running yarn install, this is making both starts to fail due to missing packages
+
+OUTPUT:
+
+Files changed during this interaction:
+- `ocs/home-assesment/ai-sessions.md`
+- `akefile`
+
+Claude response:
+Fixed. `make demo` from a fresh clone was going straight from `env` → `keys` → `migrate` → `seed` → `yarn start:dev` without ever installing dependencies, and `web/` has its own `yarn.lock` (it's not a yarn workspace), so both halves were missing `node_modules`.
+
+Changes to `Makefile`:
+
+- New `install` target (`Makefile:45-50`) that runs `yarn install --frozen-lockfile` at the root and again in `web/`.
+- `demo: env install keys reset migrate seed` — install now runs before `keys`/`migrate`/`seed`, which are themselves `yarn` scripts and would have failed the same way.
+- `test: install up` — same fresh-clone failure applied to the other from-nothing entry point, so I fixed it too.
+
+Verified: `make install` completes both installs (root already up-to-date, `web/` installed in ~25s), and `install` shows up in `make help`.
+
+One unrelated thing I noticed: there are local `package-lock.json` files at the root and in `web/` (gitignored, not in the diff) that make yarn print a mixed-package-manager warning on every install. Harmless, but deleting them would quiet it.
+
+---
