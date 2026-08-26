@@ -6,7 +6,7 @@ import { JournalEntry } from '../entities/journal-entry';
 // covered too, rather than being the one row nobody can verify.
 export const GENESIS_HASH = '0'.repeat(64);
 
-export interface SealablePosting {
+interface SealablePosting {
   accountId: string;
   direction: string;
   amountMinor: string;
@@ -44,7 +44,7 @@ export function sealableFromEntry(entry: JournalEntry): SealableEntry {
 
 // Everything an auditor would care about, in a fixed order. Anything left out
 // is a field somebody could change without breaking the chain.
-export function canonicalEntry(entry: SealableEntry): string {
+function canonicalEntry(entry: SealableEntry): string {
   const postings = entry.postings
     .map((posting) =>
       [
@@ -79,7 +79,7 @@ export function chainHash(
     .digest('hex');
 }
 
-export interface ChainBreak {
+interface ChainBreak {
   entryId: string;
   sequence: number;
   reason: 'CONTENT_ALTERED' | 'LINK_BROKEN';

@@ -20,7 +20,7 @@ import { SystemClock } from '@/shared/kernel/ports/clock';
 import { UuidGenerator } from '@/shared/kernel/ports/id-generator';
 
 import { createTestDataSource, truncateAll } from '../helpers/database';
-import { MXN, USD, account, seedAccounts } from '../helpers/fixtures';
+import { MXN, USD, account, issueQuote, seedAccounts } from '../helpers/fixtures';
 
 const SETTLEMENT_USD = 'system:settlement:USD';
 const CUSTOMER_USD = 'customer:sergio:USD';
@@ -132,7 +132,7 @@ describe('Ledger use cases', () => {
         fromAccountId: CUSTOMER_USD,
         toAccountId: CUSTOMER_MXN,
         fromAmount: { amount: '100.00', currency: 'USD' },
-        rate: '17.00000000',
+        quoteId: await issueQuote(unitOfWork, '17.00000000', USD, MXN),
         toCurrency: 'MXN',
       });
 
@@ -156,7 +156,7 @@ describe('Ledger use cases', () => {
         fromAccountId: CUSTOMER_USD,
         toAccountId: CUSTOMER_MXN,
         fromAmount: { amount: '100.00', currency: 'USD' },
-        rate: '17.00000000',
+        quoteId: await issueQuote(unitOfWork, '17.00000000', USD, MXN),
         toCurrency: 'MXN',
       });
 

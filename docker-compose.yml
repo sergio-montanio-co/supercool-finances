@@ -4,8 +4,8 @@ services:
     container_name: supercool-finances-db
     restart: unless-stopped
     environment:
-      POSTGRES_USER: supercool
-      POSTGRES_DB: ledger
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required (see .env.example)}
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required (see .env.example)}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required (see .env.example)}
     ports:
       - '5432:5432'

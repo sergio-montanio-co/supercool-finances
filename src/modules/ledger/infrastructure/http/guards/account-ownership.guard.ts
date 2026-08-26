@@ -12,7 +12,7 @@ import type { Request } from 'express';
 import type { UnitOfWork } from '../../../domain/ports/unit-of-work';
 import { UNIT_OF_WORK } from '../../../ledger.tokens';
 
-export const OWNED_ACCOUNT_FIELDS = 'ledger:owned-account-fields';
+const OWNED_ACCOUNT_FIELDS = 'ledger:owned-account-fields';
 
 // Names the request fields that must belong to the caller, so the rule sits
 // next to the route it protects instead of inside every handler.

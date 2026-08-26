@@ -1,4 +1,8 @@
-import { EnvValidationError, parseEnv, validateEnv } from './env.validation';
+import {
+  EnvValidationError,
+  parseEnv,
+  validateEnv,
+} from '@/shared/config/env.validation';
 
 const VALID = {
   NODE_ENV: 'test',
@@ -7,6 +11,7 @@ const VALID = {
   JWT_PRIVATE_KEY_PATH: './keys/jwt.private.pem',
   JWT_PUBLIC_KEY_PATH: './keys/jwt.public.pem',
   JWT_TTL_SECONDS: '900',
+  FX_QUOTE_TTL_SECONDS: '300',
   RATE_LIMIT_TTL: '60',
   RATE_LIMIT_MAX: '100',
   DEMO_MODE: 'false',
@@ -47,6 +52,7 @@ describe('parseEnv', () => {
       NODE_ENV: 'development',
       PORT: 3000,
       JWT_TTL_SECONDS: 900,
+      FX_QUOTE_TTL_SECONDS: 300,
       RATE_LIMIT_TTL: 60,
       RATE_LIMIT_MAX: 100,
       DEMO_MODE: false,
@@ -154,6 +160,7 @@ describe('validateEnv', () => {
         publicKeyPath: './keys/jwt.public.pem',
         ttlSeconds: 900,
       },
+      fx: { quoteTtlSeconds: 300 },
       rateLimit: { ttl: 60, max: 100 },
     });
   });

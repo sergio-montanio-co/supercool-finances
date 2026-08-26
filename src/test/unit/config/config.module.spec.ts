@@ -1,8 +1,8 @@
 import { Injectable, Module } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 
-import { AppConfigService } from './app-config.service';
-import { AppConfigModule } from './config.module';
+import { AppConfigService } from '@/shared/config/app-config.service';
+import { AppConfigModule } from '@/shared/config/config.module';
 
 const VALID_ENV = {
   NODE_ENV: 'test',

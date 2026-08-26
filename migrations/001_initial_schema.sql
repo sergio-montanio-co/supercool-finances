@@ -1,4 +1,11 @@
-CREATE TABLE accounts (
+-- Re-runnable: every object here is created only if it is not already there, so
+-- applying this file to a database that already has the schema is a no-op and
+-- `make migrate` can be run at any time. Note that IF NOT EXISTS only checks the
+-- name: a table that exists with a different shape is left as it is rather than
+-- reconciled. Functions and triggers use OR REPLACE instead, which does update
+-- the definition in place -- and does so without a window in which a table sits
+-- there unprotected, the way DROP followed by CREATE would.
+CREATE TABLE IF NOT EXISTS accounts (
     id                      TEXT        PRIMARY KEY,
     owner_id                TEXT,
     type                    TEXT        NOT NULL
@@ -10,10 +17,10 @@ CREATE TABLE accounts (
     created_at              TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX accounts_owner_idx
+CREATE INDEX IF NOT EXISTS accounts_owner_idx
     ON accounts (owner_id) WHERE owner_id IS NOT NULL;
 
-CREATE TABLE journal_entries (
+CREATE TABLE IF NOT EXISTS journal_entries (
     id                      UUID        PRIMARY KEY,
     sequence                BIGSERIAL   NOT NULL UNIQUE,
     type                    TEXT        NOT NULL
@@ -36,13 +43,13 @@ CREATE TABLE journal_entries (
     )
 );
 
-CREATE UNIQUE INDEX journal_entries_reversed_once
+CREATE UNIQUE INDEX IF NOT EXISTS journal_entries_reversed_once
     ON journal_entries (reversal_of) WHERE reversal_of IS NOT NULL;
 
-CREATE INDEX journal_entries_idempotency_idx
+CREATE INDEX IF NOT EXISTS journal_entries_idempotency_idx
     ON journal_entries (idempotency_key) WHERE idempotency_key IS NOT NULL;
 
-CREATE TABLE postings (
+CREATE TABLE IF NOT EXISTS postings (
     id                      BIGSERIAL   PRIMARY KEY,
     entry_id                UUID        NOT NULL REFERENCES journal_entries(id),
     account_id              TEXT        NOT NULL REFERENCES accounts(id),
@@ -52,20 +59,20 @@ CREATE TABLE postings (
     position                SMALLINT    NOT NULL
 );
 
-CREATE INDEX postings_entry_idx
+CREATE INDEX IF NOT EXISTS postings_entry_idx
     ON postings (entry_id);
 
-CREATE INDEX postings_account_idx
+CREATE INDEX IF NOT EXISTS postings_account_idx
     ON postings (account_id, id DESC);
 
-CREATE TABLE account_balances (
+CREATE TABLE IF NOT EXISTS account_balances (
     account_id              TEXT        PRIMARY KEY REFERENCES accounts(id),
     currency                CHAR(3)     NOT NULL,
     balance_minor           BIGINT      NOT NULL DEFAULT 0,
     updated_at              TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE TABLE idempotency_records (
+CREATE TABLE IF NOT EXISTS idempotency_records (
     key                     TEXT        PRIMARY KEY,
     request_hash            TEXT        NOT NULL,
     status                  TEXT        NOT NULL CHECK (status IN ('IN_PROGRESS','COMPLETED')),
@@ -84,11 +91,11 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-CREATE TRIGGER journal_entries_append_only
+CREATE OR REPLACE TRIGGER journal_entries_append_only
     BEFORE UPDATE OR DELETE ON journal_entries
     FOR EACH ROW EXECUTE FUNCTION reject_mutation();
 
-CREATE TRIGGER postings_append_only
+CREATE OR REPLACE TRIGGER postings_append_only
     BEFORE UPDATE OR DELETE ON postings
     FOR EACH ROW EXECUTE FUNCTION reject_mutation();
 
@@ -127,8 +134,22 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-CREATE CONSTRAINT TRIGGER postings_entry_must_balance
-    AFTER INSERT ON postings
-    DEFERRABLE INITIALLY DEFERRED   
-    FOR EACH ROW EXECUTE FUNCTION assert_entry_balanced();
--- Runs on commit not on insert, so that all postings are present before the check is made
+-- Postgres rejects OR REPLACE for constraint triggers, so this one is created
+-- only when it is absent. Nothing is lost by that: what the trigger *does* lives
+-- in assert_entry_balanced() above, which is replaced on every run.
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_trigger
+        WHERE tgrelid = 'postings'::regclass
+          AND tgname = 'postings_entry_must_balance'
+          AND NOT tgisinternal
+    ) THEN
+        CREATE CONSTRAINT TRIGGER postings_entry_must_balance
+            AFTER INSERT ON postings
+            DEFERRABLE INITIALLY DEFERRED
+            -- Runs on commit not on insert, so that all postings are present before the check is made
+            FOR EACH ROW EXECUTE FUNCTION assert_entry_balanced();
+    END IF;
+END;
+$$;

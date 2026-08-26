@@ -1,0 +1,1918 @@
+{
+  "openapi": "3.0.0",
+  "paths": {
+    "/v1/auth/tokens": {
+      "post": {
+        "description": "Stands in for the identity provider this service would delegate to. It is reachable only when `DEMO_MODE` is on, so a production deployment has no token-minting endpoint at all — the environment schema refuses to boot with `DEMO_MODE=true` under `NODE_ENV=production`.\n\nThe issued token carries both `ledger:write` and `ledger:audit`, which is a demo convenience: a real customer token would not carry `ledger:audit`. This route needs no bearer token and no Idempotency-Key.",
+        "operationId": "AuthController_issue_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueTokenDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessTokenResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Body failed validation — `subject` is required.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token issuance is disabled because demo mode is off.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded. Unauthenticated callers are limited by IP.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Mint an access token (demo mode only)",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/v1/transfers": {
+      "post": {
+        "description": "Writes one balanced double-entry journal entry: the source is debited and the destination credited by the same amount. Idempotent: repeating the request with the same `Idempotency-Key` returns the original result with `replayed: true` rather than moving money a second time. The same key with a different body is rejected with IDEMPOTENCY_CONFLICT (422).",
+        "operationId": "TransfersController_transfer_v1",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Caller-generated key, 8–200 characters. Retrying with the same key returns the original result with `replayed: true` instead of moving money again.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+              "minLength": 8,
+              "maxLength": 200
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The entry was posted, or the original result was replayed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Body failed validation, the Idempotency-Key header is missing or not 8–200 characters, or the amount was rejected (NON_POSITIVE_AMOUNT, INVALID_ACCOUNT_REFERENCE).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, malformed, or expired.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`fromAccountId` does not exist or does not belong to the caller. The two are deliberately indistinguishable: telling them apart would let a caller enumerate which accounts exist.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "UNKNOWN_ACCOUNT — an account the entry touches has no balance on file.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ACCOUNT_FROZEN or ACCOUNT_CLOSED (the account cannot receive postings), or IDEMPOTENT_REQUEST_IN_FLIGHT (the same key is still executing — retry shortly).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INSUFFICIENT_FUNDS, CURRENCY_MISMATCH, CURRENCY_NOT_ACCEPTED, SAME_ACCOUNT_TRANSFER, or IDEMPOTENCY_CONFLICT (same key, different payload).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded. Authenticated callers are limited per token subject, not per IP.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An invariant was bypassed (UNBALANCED_ENTRY, LEDGER_INTEGRITY_VIOLATION, INVALID_STORED_VALUE). The caller did nothing wrong. Carries no `detail` — the trace id is enough to find the request in the logs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Move money between two accounts in the same currency",
+        "tags": [
+          "Transfers"
+        ]
+      }
+    },
+    "/v1/transfers/fx": {
+      "post": {
+        "description": "Debits the source in its own currency and credits the destination in `toCurrency`, routing both legs through the per-currency FX clearing accounts so the entry stays balanced in every currency it touches. The rate comes from a quote obtained at `POST /v1/quotes`, never from this request, and posting spends it. Idempotent: repeating the request with the same `Idempotency-Key` returns the original result with `replayed: true` rather than moving money a second time. The same key with a different body is rejected with IDEMPOTENCY_CONFLICT (422).",
+        "operationId": "TransfersController_fx_v1",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Caller-generated key, 8–200 characters. Retrying with the same key returns the original result with `replayed: true` instead of moving money again.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+              "minLength": 8,
+              "maxLength": 200
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FxTransferDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The entry was posted, or the original result was replayed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FxTransferResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Body failed validation, the Idempotency-Key header is missing or not 8–200 characters, or a value was rejected (NON_POSITIVE_AMOUNT, INVALID_ACCOUNT_REFERENCE).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, malformed, or expired.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`fromAccountId` or `toAccountId` does not exist or does not belong to the caller — both sides of an FX transfer must be the caller’s own.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "UNKNOWN_ACCOUNT — an account the entry touches, including an FX clearing account, has no balance on file — or QUOTE_NOT_FOUND.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "QUOTE_EXPIRED or QUOTE_ALREADY_USED (request a new quote and retry), ACCOUNT_FROZEN or ACCOUNT_CLOSED, or IDEMPOTENT_REQUEST_IN_FLIGHT (the same key is still executing — retry shortly).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INSUFFICIENT_FUNDS, CURRENCY_MISMATCH, CURRENCY_NOT_ACCEPTED, QUOTE_CURRENCY_MISMATCH (the quote prices a different pair), SAME_ACCOUNT_TRANSFER, or IDEMPOTENCY_CONFLICT (same key, different payload).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded. Authenticated callers are limited per token subject, not per IP.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An invariant was bypassed (UNBALANCED_ENTRY, LEDGER_INTEGRITY_VIOLATION, INVALID_STORED_VALUE). The caller did nothing wrong. Carries no `detail` — the trace id is enough to find the request in the logs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Move money between two accounts in different currencies",
+        "tags": [
+          "Transfers"
+        ]
+      }
+    },
+    "/v1/transfers/reversals": {
+      "post": {
+        "description": "Writes a compensating entry that undoes the original. The original is never modified — the journal is append-only — and an entry can be reversed at most once. Idempotent: repeating the request with the same `Idempotency-Key` returns the original result with `replayed: true` rather than moving money a second time. The same key with a different body is rejected with IDEMPOTENCY_CONFLICT (422).",
+        "operationId": "TransfersController_reverse_v1",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Caller-generated key, 8–200 characters. Retrying with the same key returns the original result with `replayed: true` instead of moving money again.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+              "minLength": 8,
+              "maxLength": 200
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReversalDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The compensating entry was posted, or the original result was replayed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReversalResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Body failed validation (`entryId` must be a UUID), or the Idempotency-Key header is missing or not 8–200 characters.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, malformed, or expired.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "ENTRY_NOT_FOUND — no entry with that id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ENTRY_ALREADY_REVERSED (a reversal already exists), ACCOUNT_FROZEN or ACCOUNT_CLOSED, or IDEMPOTENT_REQUEST_IN_FLIGHT.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INSUFFICIENT_FUNDS — the counterparty has since spent the money and reversing would take their balance negative — or IDEMPOTENCY_CONFLICT.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded. Authenticated callers are limited per token subject, not per IP.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An invariant was bypassed (UNBALANCED_ENTRY, LEDGER_INTEGRITY_VIOLATION, INVALID_STORED_VALUE). The caller did nothing wrong. Carries no `detail` — the trace id is enough to find the request in the logs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Reverse a posted entry",
+        "tags": [
+          "Transfers"
+        ]
+      }
+    },
+    "/v1/accounts/{accountId}/balance": {
+      "get": {
+        "description": "Returns the materialised balance. It is maintained in the same transaction as the postings that move it, so it can never disagree with the journal — GET /v1/reconciliation is what proves that.",
+        "operationId": "AccountsController_balance_v1",
+        "parameters": [
+          {
+            "name": "accountId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "maxLength": 120,
+              "pattern": "^[a-z0-9:_-]+$",
+              "example": "customer:ana:USD",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BalanceResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, malformed, or expired.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account does not exist or does not belong to the caller. The two are deliberately indistinguishable: telling them apart would let a caller enumerate which accounts exist.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "UNKNOWN_ACCOUNT — the account has no balance on file.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded. Authenticated callers are limited per token subject, not per IP.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An invariant was bypassed (UNBALANCED_ENTRY, LEDGER_INTEGRITY_VIOLATION, INVALID_STORED_VALUE). The caller did nothing wrong. Carries no `detail` — the trace id is enough to find the request in the logs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Read an account’s current balance",
+        "tags": [
+          "Accounts"
+        ]
+      }
+    },
+    "/v1/accounts/{accountId}/statement": {
+      "get": {
+        "description": "One line per posting that touches the account, so an entry with two postings on the same account appears twice. Page backwards by passing the `occurredAt` of the oldest line you received as `before`.",
+        "operationId": "AccountsController_statement_v1",
+        "parameters": [
+          {
+            "name": "accountId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "maxLength": 120,
+              "pattern": "^[a-z0-9:_-]+$",
+              "example": "customer:ana:USD",
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "Lines to return. Defaults to 50, clamped to 1–200.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "name": "before",
+            "required": false,
+            "in": "query",
+            "description": "Only return postings that occurred strictly before this instant.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StatementLineResponse"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, malformed, or expired.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account does not exist or does not belong to the caller. The two are deliberately indistinguishable: telling them apart would let a caller enumerate which accounts exist.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded. Authenticated callers are limited per token subject, not per IP.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An invariant was bypassed (UNBALANCED_ENTRY, LEDGER_INTEGRITY_VIOLATION, INVALID_STORED_VALUE). The caller did nothing wrong. Carries no `detail` — the trace id is enough to find the request in the logs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "List an account’s postings, newest first",
+        "tags": [
+          "Accounts"
+        ]
+      }
+    },
+    "/v1/accounts/{accountId}/deposits": {
+      "post": {
+        "description": "Debits the settlement account for the currency and credits the account, so the money entering the system is accounted for on both sides. Idempotent: repeating the request with the same `Idempotency-Key` returns the original result with `replayed: true` rather than moving money a second time. The same key with a different body is rejected with IDEMPOTENCY_CONFLICT (422).",
+        "operationId": "AccountsController_deposit_v1",
+        "parameters": [
+          {
+            "name": "accountId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "maxLength": 120,
+              "pattern": "^[a-z0-9:_-]+$",
+              "example": "customer:ana:USD",
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Caller-generated key, 8–200 characters. Retrying with the same key returns the original result with `replayed: true` instead of moving money again.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+              "minLength": 8,
+              "maxLength": 200
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CashMovementDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The entry was posted, or the original result was replayed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashMovementResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Body failed validation, the Idempotency-Key header is missing or not 8–200 characters, or the amount was rejected (NON_POSITIVE_AMOUNT, INVALID_ACCOUNT_REFERENCE).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, malformed, or expired.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account does not exist or does not belong to the caller. The two are deliberately indistinguishable: telling them apart would let a caller enumerate which accounts exist.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "UNKNOWN_ACCOUNT — the account or the settlement account for its currency has no balance on file.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ACCOUNT_FROZEN or ACCOUNT_CLOSED (the account cannot receive postings), or IDEMPOTENT_REQUEST_IN_FLIGHT (the same key is still executing — retry shortly).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INSUFFICIENT_FUNDS, CURRENCY_MISMATCH, CURRENCY_NOT_ACCEPTED, or IDEMPOTENCY_CONFLICT (same key, different payload).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded. Authenticated callers are limited per token subject, not per IP.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An invariant was bypassed (UNBALANCED_ENTRY, LEDGER_INTEGRITY_VIOLATION, INVALID_STORED_VALUE). The caller did nothing wrong. Carries no `detail` — the trace id is enough to find the request in the logs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Credit an account with money entering the system",
+        "tags": [
+          "Accounts"
+        ]
+      }
+    },
+    "/v1/accounts/{accountId}/withdrawals": {
+      "post": {
+        "description": "The mirror of a deposit: debits the account and credits the settlement account for the currency. Refused with INSUFFICIENT_FUNDS (422) rather than taking the balance negative. Idempotent: repeating the request with the same `Idempotency-Key` returns the original result with `replayed: true` rather than moving money a second time. The same key with a different body is rejected with IDEMPOTENCY_CONFLICT (422).",
+        "operationId": "AccountsController_withdraw_v1",
+        "parameters": [
+          {
+            "name": "accountId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "maxLength": 120,
+              "pattern": "^[a-z0-9:_-]+$",
+              "example": "customer:ana:USD",
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Caller-generated key, 8–200 characters. Retrying with the same key returns the original result with `replayed: true` instead of moving money again.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+              "minLength": 8,
+              "maxLength": 200
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CashMovementDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The entry was posted, or the original result was replayed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashMovementResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Body failed validation, the Idempotency-Key header is missing or not 8–200 characters, or the amount was rejected (NON_POSITIVE_AMOUNT, INVALID_ACCOUNT_REFERENCE).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, malformed, or expired.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account does not exist or does not belong to the caller. The two are deliberately indistinguishable: telling them apart would let a caller enumerate which accounts exist.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "UNKNOWN_ACCOUNT — the account or the settlement account for its currency has no balance on file.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ACCOUNT_FROZEN or ACCOUNT_CLOSED (the account cannot receive postings), or IDEMPOTENT_REQUEST_IN_FLIGHT (the same key is still executing — retry shortly).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INSUFFICIENT_FUNDS, CURRENCY_MISMATCH, CURRENCY_NOT_ACCEPTED, or IDEMPOTENCY_CONFLICT (same key, different payload).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded. Authenticated callers are limited per token subject, not per IP.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An invariant was bypassed (UNBALANCED_ENTRY, LEDGER_INTEGRITY_VIOLATION, INVALID_STORED_VALUE). The caller did nothing wrong. Carries no `detail` — the trace id is enough to find the request in the logs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Debit an account for money leaving the system",
+        "tags": [
+          "Accounts"
+        ]
+      }
+    },
+    "/v1/quotes": {
+      "post": {
+        "description": "Returns a rate the bank commits to for a bounded window. The quote is the only way to price `POST /v1/transfers/fx`, so the number the customer was shown is the number the entry is posted at — and it is honoured exactly once. Quoting is not idempotent: every call issues a new quote, because a price is a fresh promise, not a repeated result.",
+        "operationId": "QuotesController_request_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuoteRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "A live quote.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuoteResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Body failed validation, or the pair is unsupported (UNSUPPORTED_CURRENCY_PAIR, SAME_CURRENCY_QUOTE).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, malformed, or expired.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded. Authenticated callers are limited per token subject, not per IP.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An invariant was bypassed (UNBALANCED_ENTRY, LEDGER_INTEGRITY_VIOLATION, INVALID_STORED_VALUE). The caller did nothing wrong. Carries no `detail` — the trace id is enough to find the request in the logs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Request a rate for a currency pair",
+        "tags": [
+          "Quotes"
+        ]
+      }
+    },
+    "/v1/reconciliation": {
+      "get": {
+        "description": "Runs three independent checks inside one transaction, so the report describes a single consistent moment rather than three slightly different ones: a per-currency trial balance (debits against credits), stored balances against balances recomputed from the postings, and verification of the tamper-evident hash chain. The FX position is reported alongside them but never counted as a break — an open position is the business, not a fault.\n\n**Requires the `ledger:audit` scope.** This endpoint exposes the whole book, so it is operational rather than customer-facing: a customer token does not carry the scope and receives 403.",
+        "operationId": "ReconciliationController_run_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "`status` is BALANCED when `breakCount` is zero and BREAKS_FOUND otherwise. A report is still 200 when it finds breaks — the request succeeded; it is the ledger that did not.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReconciliationResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The bearer token is missing, malformed, or expired.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is missing the `ledger:audit` scope. A customer token gets this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded. Authenticated callers are limited per token subject, not per IP.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An invariant was bypassed (UNBALANCED_ENTRY, LEDGER_INTEGRITY_VIOLATION, INVALID_STORED_VALUE). The caller did nothing wrong. Carries no `detail` — the trace id is enough to find the request in the logs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetailsDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Prove the book is sound",
+        "tags": [
+          "Reconciliation"
+        ]
+      }
+    }
+  },
+  "info": {
+    "title": "SuperCool Ledger",
+    "description": "A double-entry ledger. Every write produces a balanced journal entry, and\nthe journal is append-only: nothing is ever edited or deleted, only\ncompensated by a reversing entry.\n\n**Every monetary value in this API is a decimal string, never a JSON\nnumber.** A JSON number is an IEEE-754 float, and a float cannot represent\n`0.10` exactly. Amounts, exchange rates and balances are therefore sent and\nreturned as strings — `\"100.00\"`, `\"17.00000000\"`, `\"-1700.00\"` — and\nparsed into integer minor units internally.\n\nEvery write requires an `Idempotency-Key` header. Repeating a request with\nthe same key returns the original result with `replayed: true` instead of\nmoving money a second time.\n\nFailures are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem\ndetails, served as `application/problem+json`.",
+    "version": "0.0.1",
+    "contact": {}
+  },
+  "tags": [],
+  "servers": [],
+  "components": {
+    "securitySchemes": {
+      "access-token": {
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "type": "http"
+      }
+    },
+    "schemas": {
+      "ProblemDetailsDto": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "Stable identifier for the failure. Domain errors render their code as a slug (`/errors/insufficient-funds`); framework errors render their status (`/errors/400`).",
+            "example": "/errors/insufficient-funds"
+          },
+          "title": {
+            "type": "string",
+            "description": "Short, human-readable summary of the failure.",
+            "example": "Insufficient funds"
+          },
+          "status": {
+            "type": "integer",
+            "description": "HTTP status code, repeated here per RFC 9457.",
+            "example": 422
+          },
+          "detail": {
+            "type": "string",
+            "description": "Explanation specific to this occurrence. Always absent on a 5xx: an internal message is not the client’s to read.",
+            "example": "Account customer:sergio:USD has 10.00 available and cannot fund 25.00"
+          },
+          "instance": {
+            "type": "string",
+            "description": "The URI this problem occurred at.",
+            "example": "/v1/transfers"
+          },
+          "traceId": {
+            "type": "string",
+            "description": "Correlates the response with the server logs. On a 5xx it is the only thing the client is given, and it is enough to find the request.",
+            "example": "3f9c1e2a-8b7d-4c1e-9a2f-6d5b4c3a2e1f"
+          },
+          "errors": {
+            "type": "object",
+            "description": "Field-level validation messages, present only when the global ValidationPipe rejected the body.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "example": {
+              "body": [
+                "amount.amount must be a positive decimal string"
+              ]
+            }
+          }
+        },
+        "required": [
+          "type",
+          "title",
+          "status",
+          "instance",
+          "traceId"
+        ]
+      },
+      "IssueTokenDto": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string",
+            "maxLength": 120,
+            "description": "Identity to mint the token for. Becomes the `sub` claim, which is what account ownership and the rate limiter are both keyed on.",
+            "example": "sergio"
+          }
+        },
+        "required": [
+          "subject"
+        ]
+      },
+      "AccessTokenResponse": {
+        "type": "object",
+        "properties": {
+          "accessToken": {
+            "type": "string",
+            "description": "Signed JWT. Send it as `Authorization: Bearer <token>`."
+          },
+          "expiresIn": {
+            "type": "integer",
+            "description": "Lifetime in seconds.",
+            "example": 900
+          },
+          "tokenType": {
+            "type": "string",
+            "example": "Bearer"
+          }
+        },
+        "required": [
+          "accessToken",
+          "expiresIn",
+          "tokenType"
+        ]
+      },
+      "MoneyDto": {
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "string",
+            "description": "Positive decimal **string**, up to 8 decimal places. Never send a JSON number: a float cannot represent 0.1 exactly, and a ledger that rounds is a ledger that loses money.",
+            "pattern": "^\\d{1,15}(\\.\\d{1,8})?$",
+            "example": "100.00"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO 4217 code.",
+            "enum": [
+              "USD",
+              "MXN",
+              "EUR",
+              "GBP",
+              "JPY"
+            ],
+            "example": "USD"
+          }
+        },
+        "required": [
+          "amount",
+          "currency"
+        ]
+      },
+      "TransferDto": {
+        "type": "object",
+        "properties": {
+          "fromAccountId": {
+            "type": "string",
+            "maxLength": 120,
+            "description": "Debited. Must belong to the caller.",
+            "example": "customer:ana:USD"
+          },
+          "toAccountId": {
+            "type": "string",
+            "maxLength": 120,
+            "description": "Credited.",
+            "example": "customer:ben:USD"
+          },
+          "amount": {
+            "$ref": "#/components/schemas/MoneyDto"
+          },
+          "reference": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "Free-text reference carried onto the entry.",
+            "example": "invoice-42"
+          }
+        },
+        "required": [
+          "fromAccountId",
+          "toAccountId",
+          "amount"
+        ]
+      },
+      "TransferResponse": {
+        "type": "object",
+        "properties": {
+          "entryId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "postedAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-08-25T12:34:56.000Z"
+          },
+          "amount": {
+            "description": "The amount that moved.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MoneyDto"
+              }
+            ]
+          },
+          "balances": {
+            "type": "object",
+            "description": "Resulting balance of every account the entry touched, keyed by account id. Decimal strings, signed.",
+            "additionalProperties": {
+              "type": "string",
+              "example": "100.00"
+            },
+            "example": {
+              "customer:ana:USD": "-1700.00",
+              "customer:ben:USD": "1700.00"
+            }
+          },
+          "replayed": {
+            "type": "boolean",
+            "description": "True when this response was replayed from a previously stored result for the same Idempotency-Key. No money moved on this request.",
+            "example": false
+          }
+        },
+        "required": [
+          "entryId",
+          "postedAt",
+          "amount",
+          "balances",
+          "replayed"
+        ]
+      },
+      "FxTransferDto": {
+        "type": "object",
+        "properties": {
+          "fromAccountId": {
+            "type": "string",
+            "maxLength": 120,
+            "description": "Debited, in its own currency. Must belong to the caller.",
+            "example": "customer:ana:USD"
+          },
+          "toAccountId": {
+            "type": "string",
+            "maxLength": 120,
+            "description": "Credited, in `toCurrency`. Must belong to the caller.",
+            "example": "customer:ana:MXN"
+          },
+          "fromAmount": {
+            "$ref": "#/components/schemas/MoneyDto"
+          },
+          "quoteId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "A quote obtained from `POST /v1/quotes`. The rate is read from that quote, never from this request, and the quote is spent by the transfer."
+          },
+          "toCurrency": {
+            "type": "string",
+            "description": "Currency the destination account is credited in.",
+            "enum": [
+              "USD",
+              "MXN",
+              "EUR",
+              "GBP",
+              "JPY"
+            ],
+            "example": "MXN"
+          },
+          "reference": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "Free-text reference carried onto the entry.",
+            "example": "invoice-42"
+          }
+        },
+        "required": [
+          "fromAccountId",
+          "toAccountId",
+          "fromAmount",
+          "quoteId",
+          "toCurrency"
+        ]
+      },
+      "FxTransferResponse": {
+        "type": "object",
+        "properties": {
+          "entryId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "postedAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-08-25T12:34:56.000Z"
+          },
+          "sent": {
+            "description": "Debited from the source account, in its own currency.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MoneyDto"
+              }
+            ]
+          },
+          "received": {
+            "description": "Credited to the destination account, after conversion.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MoneyDto"
+              }
+            ]
+          },
+          "rate": {
+            "type": "string",
+            "description": "The rate actually applied, as a decimal string.",
+            "example": "17.05000000"
+          },
+          "quoteId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The quote this entry was priced at. Now spent."
+          },
+          "balances": {
+            "type": "object",
+            "description": "Resulting balance of every account the entry touched, keyed by account id. Decimal strings, signed.",
+            "additionalProperties": {
+              "type": "string",
+              "example": "100.00"
+            },
+            "example": {
+              "customer:ana:USD": "-1700.00",
+              "customer:ben:USD": "1700.00"
+            }
+          },
+          "replayed": {
+            "type": "boolean",
+            "description": "True when this response was replayed from a previously stored result for the same Idempotency-Key. No money moved on this request.",
+            "example": false
+          }
+        },
+        "required": [
+          "entryId",
+          "postedAt",
+          "sent",
+          "received",
+          "rate",
+          "quoteId",
+          "balances",
+          "replayed"
+        ]
+      },
+      "ReversalDto": {
+        "type": "object",
+        "properties": {
+          "entryId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The entry to reverse. It is never modified — a compensating entry is written instead."
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "Why the reversal was made. Stored on the compensating entry.",
+            "example": "duplicate payment"
+          }
+        },
+        "required": [
+          "entryId",
+          "reason"
+        ]
+      },
+      "ReversalResponse": {
+        "type": "object",
+        "properties": {
+          "entryId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Id of the compensating entry that was written."
+          },
+          "reversalOf": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Id of the entry this one reverses. The original is never modified — the ledger is append-only."
+          },
+          "postedAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-08-25T12:34:56.000Z"
+          },
+          "balances": {
+            "type": "object",
+            "description": "Resulting balance of every account the entry touched, keyed by account id. Decimal strings, signed.",
+            "additionalProperties": {
+              "type": "string",
+              "example": "100.00"
+            },
+            "example": {
+              "customer:ana:USD": "-1700.00",
+              "customer:ben:USD": "1700.00"
+            }
+          },
+          "replayed": {
+            "type": "boolean",
+            "description": "True when this response was replayed from a previously stored result for the same Idempotency-Key. No money moved on this request.",
+            "example": false
+          }
+        },
+        "required": [
+          "entryId",
+          "reversalOf",
+          "postedAt",
+          "balances",
+          "replayed"
+        ]
+      },
+      "BalanceResponse": {
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "example": "customer:ana:USD"
+          },
+          "balance": {
+            "type": "string",
+            "description": "Decimal string, signed. Never a JSON number.",
+            "example": "100.00"
+          },
+          "currency": {
+            "type": "string",
+            "example": "USD"
+          }
+        },
+        "required": [
+          "accountId",
+          "balance",
+          "currency"
+        ]
+      },
+      "StatementLineResponse": {
+        "type": "object",
+        "properties": {
+          "entryId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "type": {
+            "type": "string",
+            "description": "Entry type, e.g. TRANSFER, FX_TRANSFER, DEPOSIT, WITHDRAWAL.",
+            "example": "TRANSFER"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-08-25T12:34:56.000Z"
+          },
+          "direction": {
+            "type": "string",
+            "description": "Side of this account’s posting.",
+            "enum": [
+              "DEBIT",
+              "CREDIT"
+            ],
+            "example": "DEBIT"
+          },
+          "amount": {
+            "type": "string",
+            "description": "Absolute amount of the posting, as a decimal string.",
+            "example": "100.00"
+          },
+          "currency": {
+            "type": "string",
+            "example": "USD"
+          },
+          "counterparties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every other account the entry touched.",
+            "example": [
+              "customer:ben:USD"
+            ]
+          },
+          "reference": {
+            "type": "string",
+            "example": "invoice-42"
+          }
+        },
+        "required": [
+          "entryId",
+          "type",
+          "occurredAt",
+          "direction",
+          "amount",
+          "currency",
+          "counterparties"
+        ]
+      },
+      "CashMovementDto": {
+        "type": "object",
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/MoneyDto"
+          },
+          "reference": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "Free-text reference carried onto the entry.",
+            "example": "invoice-42"
+          }
+        },
+        "required": [
+          "amount"
+        ]
+      },
+      "CashMovementResponse": {
+        "type": "object",
+        "properties": {
+          "entryId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "postedAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-08-25T12:34:56.000Z"
+          },
+          "amount": {
+            "description": "The amount that moved.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MoneyDto"
+              }
+            ]
+          },
+          "balance": {
+            "type": "string",
+            "description": "Resulting balance of the account, as a decimal string.",
+            "example": "100.00"
+          },
+          "replayed": {
+            "type": "boolean",
+            "description": "True when this response was replayed from a previously stored result for the same Idempotency-Key. No money moved on this request.",
+            "example": false
+          }
+        },
+        "required": [
+          "entryId",
+          "postedAt",
+          "amount",
+          "balance",
+          "replayed"
+        ]
+      },
+      "QuoteRequestDto": {
+        "type": "object",
+        "properties": {
+          "fromCurrency": {
+            "type": "string",
+            "description": "Currency being sold.",
+            "enum": [
+              "USD",
+              "MXN",
+              "EUR",
+              "GBP",
+              "JPY"
+            ],
+            "example": "USD"
+          },
+          "toCurrency": {
+            "type": "string",
+            "description": "Currency being bought. Must differ from `fromCurrency`.",
+            "enum": [
+              "USD",
+              "MXN",
+              "EUR",
+              "GBP",
+              "JPY"
+            ],
+            "example": "MXN"
+          }
+        },
+        "required": [
+          "fromCurrency",
+          "toCurrency"
+        ]
+      },
+      "QuoteResponse": {
+        "type": "object",
+        "properties": {
+          "quoteId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fromCurrency": {
+            "type": "string",
+            "example": "USD"
+          },
+          "toCurrency": {
+            "type": "string",
+            "example": "MXN"
+          },
+          "rate": {
+            "type": "string",
+            "description": "The committed rate, as a decimal string with 8 decimals.",
+            "example": "17.05000000"
+          },
+          "quotedAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-08-25T12:34:56.000Z"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "After this instant the quote is refused.",
+            "example": "2026-08-25T12:39:56.000Z"
+          },
+          "expiresInSeconds": {
+            "type": "integer",
+            "description": "Seconds left at the moment the response was built.",
+            "example": 300
+          }
+        },
+        "required": [
+          "quoteId",
+          "fromCurrency",
+          "toCurrency",
+          "rate",
+          "quotedAt",
+          "expiresAt",
+          "expiresInSeconds"
+        ]
+      },
+      "LedgerCountsResponse": {
+        "type": "object",
+        "properties": {
+          "entries": {
+            "type": "integer",
+            "example": 128
+          },
+          "postings": {
+            "type": "integer",
+            "example": 264
+          },
+          "accounts": {
+            "type": "integer",
+            "example": 12
+          }
+        },
+        "required": [
+          "entries",
+          "postings",
+          "accounts"
+        ]
+      },
+      "TrialBalanceLineResponse": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "example": "USD"
+          },
+          "debits": {
+            "type": "string",
+            "example": "1700.00"
+          },
+          "credits": {
+            "type": "string",
+            "example": "1700.00"
+          },
+          "difference": {
+            "type": "string",
+            "description": "debits − credits. Zero on a sound book.",
+            "example": "0.00"
+          },
+          "balanced": {
+            "type": "boolean",
+            "example": true
+          }
+        },
+        "required": [
+          "currency",
+          "debits",
+          "credits",
+          "difference",
+          "balanced"
+        ]
+      },
+      "BalanceDiscrepancyResponse": {
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "example": "customer:ana:USD"
+          },
+          "currency": {
+            "type": "string",
+            "example": "USD"
+          },
+          "materialised": {
+            "type": "string",
+            "description": "The balance currently stored for the account.",
+            "example": "100.00"
+          },
+          "recomputed": {
+            "type": "string",
+            "description": "The balance recomputed by summing the postings.",
+            "example": "90.00"
+          },
+          "difference": {
+            "type": "string",
+            "description": "materialised − recomputed.",
+            "example": "10.00"
+          }
+        },
+        "required": [
+          "accountId",
+          "currency",
+          "materialised",
+          "recomputed",
+          "difference"
+        ]
+      },
+      "ChainBreakResponse": {
+        "type": "object",
+        "properties": {
+          "entryId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sequence": {
+            "type": "integer",
+            "example": 42
+          },
+          "reason": {
+            "type": "string",
+            "description": "CONTENT_ALTERED — a row no longer matches its own hash, so somebody edited an entry. LINK_BROKEN — a row no longer matches its predecessor’s hash, so somebody removed or reordered one.",
+            "enum": [
+              "CONTENT_ALTERED",
+              "LINK_BROKEN"
+            ],
+            "example": "CONTENT_ALTERED"
+          },
+          "expected": {
+            "type": "string",
+            "description": "The hash the chain requires."
+          },
+          "found": {
+            "type": "string",
+            "description": "The hash actually stored."
+          }
+        },
+        "required": [
+          "entryId",
+          "sequence",
+          "reason",
+          "expected",
+          "found"
+        ]
+      },
+      "ChainVerificationResponse": {
+        "type": "object",
+        "properties": {
+          "entriesVerified": {
+            "type": "integer",
+            "example": 128
+          },
+          "breaks": {
+            "description": "Empty on an untampered ledger.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChainBreakResponse"
+            }
+          }
+        },
+        "required": [
+          "entriesVerified",
+          "breaks"
+        ]
+      },
+      "FxPositionResponse": {
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "example": "system:fx_clearing:USD"
+          },
+          "currency": {
+            "type": "string",
+            "example": "USD"
+          },
+          "balance": {
+            "type": "string",
+            "description": "Decimal string, signed.",
+            "example": "-1700.00"
+          }
+        },
+        "required": [
+          "accountId",
+          "currency",
+          "balance"
+        ]
+      },
+      "ReconciliationResponse": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "BREAKS_FOUND whenever `breakCount` is non-zero.",
+            "enum": [
+              "BALANCED",
+              "BREAKS_FOUND"
+            ],
+            "example": "BALANCED"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/LedgerCountsResponse"
+          },
+          "trialBalance": {
+            "description": "Debits against credits, per currency, straight from postings.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrialBalanceLineResponse"
+            }
+          },
+          "balanceDiscrepancies": {
+            "description": "Accounts where the stored balance and the recomputed one disagree. Empty on a sound book.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BalanceDiscrepancyResponse"
+            }
+          },
+          "chain": {
+            "$ref": "#/components/schemas/ChainVerificationResponse"
+          },
+          "fxPosition": {
+            "description": "What the FX desk is holding on each side of its exchanges. Reported, never flagged: an open FX position is the business, not a fault.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FxPositionResponse"
+            }
+          },
+          "breakCount": {
+            "type": "integer",
+            "description": "Unbalanced currencies + balance discrepancies + hash-chain breaks.",
+            "example": 0
+          }
+        },
+        "required": [
+          "status",
+          "counts",
+          "trialBalance",
+          "balanceDiscrepancies",
+          "chain",
+          "fxPosition",
+          "breakCount"
+        ]
+      }
+    }
+  }
+}

@@ -4,18 +4,15 @@ import { ConfigService } from '@nestjs/config';
 import type {
   AppConfig,
   DatabaseConfig,
+  FxConfig,
   HttpConfig,
   JwtConfig,
   NodeEnv,
   RateLimitConfig,
 } from './app-config.interface';
 
-/**
- * Typed façade over `ConfigService`.
- *
- * Every value here is guaranteed to exist and to be well-formed: the process
- * would not have booted otherwise, so callers never need null checks or casts.
- */
+// Every value here is guaranteed present and well-formed — the process would not
+// have booted otherwise — so callers never need null checks or casts.
 @Injectable()
 export class AppConfigService implements AppConfig {
   constructor(private readonly config: ConfigService<AppConfig, true>) {}
@@ -42,6 +39,10 @@ export class AppConfigService implements AppConfig {
 
   get jwt(): JwtConfig {
     return this.config.get('jwt', { infer: true });
+  }
+
+  get fx(): FxConfig {
+    return this.config.get('fx', { infer: true });
   }
 
   get rateLimit(): RateLimitConfig {

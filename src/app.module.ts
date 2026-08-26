@@ -21,7 +21,10 @@ import { RequestContextMiddleware } from './shared/http/request-context.middlewa
       ],
     }),
     IamModule,
-    LedgerModule,
+    // `register()` rather than the class: the demo tamper route is only added
+    // to the graph when demo mode is on, so with it off the route does not
+    // exist at all.
+    LedgerModule.register(),
   ],
   controllers: [AuthController],
   providers: [

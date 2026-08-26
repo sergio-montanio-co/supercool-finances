@@ -1,22 +1,19 @@
 import { INestApplication } from '@nestjs/common';
 
-import {
-  Account,
-  AccountType,
-} from '@/modules/ledger/domain/entities/account';
+import { Account, AccountType } from '@/modules/ledger/domain/entities/account';
 import type { UnitOfWork } from '@/modules/ledger/domain/ports/unit-of-work';
 import { UNIT_OF_WORK } from '@/modules/ledger/ledger.tokens';
 import { Currency } from '@/shared/kernel/currency';
 
-export const USD = Currency.fromCode('USD');
-export const MXN = Currency.fromCode('MXN');
+const USD = Currency.fromCode('USD');
+const MXN = Currency.fromCode('MXN');
 
 export const SERGIO = 'user-sergio';
 export const MARIA = 'user-maria';
 
-export const SETTLEMENT_USD = 'system:settlement:USD';
-export const CLEARING_USD = 'system:fx_clearing:USD';
-export const CLEARING_MXN = 'system:fx_clearing:MXN';
+const SETTLEMENT_USD = 'system:settlement:USD';
+const CLEARING_USD = 'system:fx_clearing:USD';
+const CLEARING_MXN = 'system:fx_clearing:MXN';
 export const SERGIO_USD = 'customer:sergio:USD';
 export const SERGIO_MXN = 'customer:sergio:MXN';
 export const MARIA_USD = 'customer:maria:USD';

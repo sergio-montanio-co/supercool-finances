@@ -200,3 +200,57 @@ export class EntryAlreadyReversedError extends DomainError {
     );
   }
 }
+
+export class QuoteNotFoundError extends DomainError {
+  readonly code = 'QUOTE_NOT_FOUND';
+  constructor(quoteId: string) {
+    super(`Quote ${quoteId} does not exist`, { quoteId });
+  }
+}
+
+export class QuoteExpiredError extends DomainError {
+  readonly code = 'QUOTE_EXPIRED';
+  constructor(quoteId: string, expiredAt: string) {
+    super(
+      `Quote ${quoteId} expired at ${expiredAt}; request a new one and retry`,
+      { quoteId, expiredAt },
+    );
+  }
+}
+
+export class QuoteAlreadyUsedError extends DomainError {
+  readonly code = 'QUOTE_ALREADY_USED';
+  constructor(quoteId: string, entryId?: string) {
+    super(
+      `Quote ${quoteId} was already consumed${entryId ? ` by entry ${entryId}` : ''}; a price is honoured once`,
+      { quoteId, entryId },
+    );
+  }
+}
+
+export class QuoteCurrencyMismatchError extends DomainError {
+  readonly code = 'QUOTE_CURRENCY_MISMATCH';
+  constructor(quoteId: string, quoted: string, requested: string) {
+    super(
+      `Quote ${quoteId} prices ${quoted} and cannot be used for ${requested}`,
+      { quoteId, quoted, requested },
+    );
+  }
+}
+
+export class UnsupportedCurrencyPairError extends DomainError {
+  readonly code = 'UNSUPPORTED_CURRENCY_PAIR';
+  constructor(from: string, to: string) {
+    super(`No rate is available for ${from}/${to}`, { from, to });
+  }
+}
+
+export class SameCurrencyQuoteError extends DomainError {
+  readonly code = 'SAME_CURRENCY_QUOTE';
+  constructor(currency: string) {
+    super(
+      `A quote converts between two currencies; ${currency} to itself is not an FX operation`,
+      { currency },
+    );
+  }
+}

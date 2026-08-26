@@ -3,6 +3,7 @@ import { JwtModule } from '@nestjs/jwt';
 
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { SubjectThrottlerGuard } from './rate-limit.guard';
+import { ScopesGuard } from './scopes.guard';
 import { TokenService } from './token.service';
 
 @Global()
@@ -11,11 +12,13 @@ import { TokenService } from './token.service';
   providers: [
     TokenService,
     JwtAuthGuard,
+    ScopesGuard,
     SubjectThrottlerGuard,
   ],
   exports: [
     TokenService,
     JwtAuthGuard,
+    ScopesGuard,
     SubjectThrottlerGuard,
   ],
 })

@@ -1,15 +1,10 @@
 import { z } from 'zod';
 
-/**
- * Zod schema for the process environment.
- *
- * Every variable the application needs is declared here exactly once. Values
- * arrive as strings (or `undefined`), so each field parses/coerces explicitly
- * instead of relying on implicit coercion — that keeps the failure messages
- * specific ("must be an integer") rather than generic ("expected number").
- */
+// Every variable the application needs, declared exactly once. Values arrive as
+// strings, and each field coerces explicitly so failures read "must be a whole
+// number" rather than "expected number".
 
-/** Env vars whose values must never be echoed back in an error message. */
+// Never echoed back in an error message.
 export const SECRET_ENV_KEYS: ReadonlySet<string> = new Set(['DATABASE_URL']);
 
 const integerEnv = (options: {
@@ -89,6 +84,9 @@ export const envSchema = z
     // 15 minutes by default; capped at 24h so a typo cannot mint a year-long token.
     JWT_TTL_SECONDS: integerEnv({ default: 900, min: 60, max: 86_400 }),
 
+    // How long a quoted FX rate stays honourable. Capped at an hour.
+    FX_QUOTE_TTL_SECONDS: integerEnv({ default: 300, min: 30, max: 3_600 }),
+
     RATE_LIMIT_TTL: integerEnv({ default: 60, min: 1 }),
     RATE_LIMIT_MAX: integerEnv({ default: 100, min: 1 }),
 
@@ -111,5 +109,4 @@ export const envSchema = z
     }
   });
 
-/** The parsed, fully-typed environment. */
 export type Env = z.infer<typeof envSchema>;

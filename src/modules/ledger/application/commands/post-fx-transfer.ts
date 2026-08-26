@@ -1,12 +1,15 @@
 import { Currency } from '@/shared/kernel/currency';
-import { ExchangeRate } from '@/shared/kernel/exchange-rate';
 import { Money } from '@/shared/kernel/money';
 import { Clock } from '@/shared/kernel/ports/clock';
 import { IdGenerator } from '@/shared/kernel/ports/id-generator';
 
 import { EntryType, JournalEntry } from '../../domain/entities/journal-entry';
 import { Posting } from '../../domain/entities/posting';
-import { SameAccountTransferError } from '../../domain/errors';
+import {
+  QuoteAlreadyUsedError,
+  QuoteNotFoundError,
+  SameAccountTransferError,
+} from '../../domain/errors';
 import { UnitOfWork } from '../../domain/ports/unit-of-work';
 import { planEntry } from '../../domain/services/posting.service';
 import { entryPosted } from '../events';
@@ -22,7 +25,7 @@ export interface PostFxTransferCommand {
   fromAccountId: string;
   toAccountId: string;
   fromAmount: MoneyInput;
-  rate: string;
+  quoteId: string;
   toCurrency: string;
   reference?: string;
 }
@@ -33,6 +36,7 @@ export interface PostFxTransferResult {
   sent: MoneyInput;
   received: MoneyInput;
   rate: string;
+  quoteId: string;
   balances: Record<string, string>;
 }
 
@@ -57,14 +61,23 @@ export class PostFxTransferHandler {
       command.fromAmount.amount,
       fromCurrency,
     );
-    const rate = ExchangeRate.of(command.rate, fromCurrency, toCurrency);
-    const received = sent.convertTo(rate);
 
     const fromClearing = clearingAccountFor(fromCurrency);
     const toClearing = clearingAccountFor(toCurrency);
 
     return this.unitOfWork.withTransaction((context) =>
       runOnce(context, command.idempotencyKey, command, async () => {
+        const now = this.clock.now();
+
+        // The price is read from the book, never from the request.
+        const quote = await context.quotes.findById(command.quoteId);
+        if (quote === null) {
+          throw new QuoteNotFoundError(command.quoteId);
+        }
+        quote.assertUsableAt(now, fromCurrency, toCurrency);
+
+        const received = sent.convertTo(quote.rate);
+
         const entry = JournalEntry.create({
           id: this.ids.next(),
           postings: [
@@ -73,13 +86,13 @@ export class PostFxTransferHandler {
             Posting.debit(toClearing, received),
             Posting.credit(command.toAccountId, received),
           ],
-          occurredAt: this.clock.now(),
+          occurredAt: now,
           metadata: {
             type: EntryType.FX_TRANSFER,
             actorId: command.actorId,
             reference: command.reference,
             idempotencyKey: command.idempotencyKey,
-            exchangeRate: rate,
+            exchangeRate: quote.rate,
           },
         });
 
@@ -90,6 +103,13 @@ export class PostFxTransferHandler {
         const plan = planEntry(entry, accounts, balances);
 
         await context.journal.append(entry);
+
+        // The read above can be stale; the compare-and-set settles the race.
+        const claimed = await context.quotes.consume(quote.id, entry.id, now);
+        if (!claimed) {
+          throw new QuoteAlreadyUsedError(quote.id);
+        }
+
         await context.outbox.enqueue(entryPosted(entry, this.ids.next()));
         await context.balances.applyDeltas(plan.deltas);
 
@@ -101,7 +121,8 @@ export class PostFxTransferHandler {
             amount: received.toDecimalString(),
             currency: toCurrency.code,
           },
-          rate: rate.toDecimalString(),
+          rate: quote.rate.toDecimalString(),
+          quoteId: quote.id,
           balances: Object.fromEntries(
             [...plan.resultingBalances].map(([id, balance]) => [
               id,

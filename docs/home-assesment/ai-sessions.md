@@ -647,3 +647,329 @@ Two notes I left alone rather than silently changing:
 I did not touch `docs/home-assesment/ai-sessions.md` — CLAUDE.md reserves it for the session-logging mechanism.
 
 ---
+
+## Session Entry
+
+PROMPT:
+Add OpenAPI docs with @nestjs/swagger. Additive only — no route, status code,
+response body or validation rule changes.
+
+## Setup
+- DocumentBuilder in src/main.ts: title "SuperCool Ledger", version from
+  package.json, `.addBearerAuth({ type:'http', scheme:'bearer',
+  bearerFormat:'JWT' }, 'access-token')`. UI at /docs, mounted only when
+  `AppConfigService.isProduction` is false.
+- npm script `openapi`: build the document from an app context, write
+  docs/openapi.json, exit without listening. Commit the file.
+
+## Controllers (API is URI-versioned, so every path is /v1/...)
+- ledger/infrastructure/http/transfers.controller.ts — POST /transfers,
+  /transfers/fx, /transfers/reversals
+- ledger/infrastructure/http/accounts.controller.ts — GET :accountId/balance,
+  :accountId/statement; POST :accountId/deposits, :accountId/withdrawals
+- ledger/infrastructure/http/reconciliation.controller.ts — GET /reconciliation
+- iam/auth.controller.ts — POST /auth/tokens
+
+@ApiTags per controller. @ApiOperation on every route; for POSTs the description
+must state that a repeated Idempotency-Key returns the original result with
+`replayed: true` instead of moving money again.
+
+## Non-obvious bits
+1. **Amounts are decimal strings, never numbers** — MoneyDto.amount,
+   FxTransferDto.rate, and every response balance. `type:'string'` with examples
+   '100.00', '17.00000000', '-1700.00'. Documenting a number here would
+   advertise the exact bug this codebase exists to prevent.
+2. **Idempotency-Key** is read by a custom param decorator
+   (http/idempotency-key.decorator.ts), so Swagger can't infer it. Add
+   `@ApiHeader({ name:'Idempotency-Key', required:true })` to every POST on
+   transfers and accounts. Not on GETs, not on /auth/tokens.
+3. **Errors** use RFC 9457 as `application/problem+json`. Mirror the exported
+   `ProblemDetails` (shared/http/problem-details.filter.ts) as a
+   ProblemDetailsDto. Take each route's statuses and domain error codes from the
+   Errors table in README.md — don't invent any. All authenticated routes also
+   return 401 and 429.
+4. **GET /reconciliation** requires the `ledger:audit` scope (ScopesGuard). Say
+   so in its description: a customer token gets 403.
+5. Handlers return plain objects, so add response classes in
+   http/dto/responses.dto.ts: TransferResponse, FxTransferResponse,
+   CashMovementResponse, ReversalResponse, BalanceResponse,
+   StatementLineResponse, ReconciliationResponse. Shapes must match what the
+   handlers already return. Documentation only — don't change return types.
+6. Move IssueTokenDto out of auth.controller.ts into iam/dto/.
+
+## Constraints that will fail the build
+- test:arch forbids `infrastructure/http/` importing `/domain/(services|
+  entities)/` or `/infrastructure/persistence/`. Response DTOs stand alone.
+- No @nestjs/swagger anywhere under `domain/` or `shared/kernel/`.
+- test:dead-code (knip) fails on unused exports.
+
+## Verify
+tsc --noEmit, test:arch, test:dead-code, test:unit, openapi.
+Report which routes and statuses landed in docs/openapi.json.
+
+OUTPUT:
+
+Files changed during this interaction:
+- `ocs/home-assesment/ai-sessions.md`
+- `ackage.json`
+- `rc/main.ts`
+- `rc/modules/ledger/infrastructure/http/accounts.controller.ts`
+- `rc/modules/ledger/infrastructure/http/dto/money.dto.ts`
+- `rc/modules/ledger/infrastructure/http/idempotency-key.decorator.ts`
+- `rc/modules/ledger/infrastructure/http/transfers.controller.ts`
+- `arn.lock`
+- `docs/openapi.json`
+- `src/modules/iam/dto/`
+- `src/modules/ledger/infrastructure/http/dto/responses.dto.ts`
+- `src/openapi.ts`
+- `src/shared/http/api-problem.decorator.ts`
+- `src/shared/http/dto/`
+- `src/shared/http/openapi.ts`
+
+Claude response:
+Done. All checks pass and `docs/openapi.json` is generated and ready to track.
+
+## What landed in `docs/openapi.json`
+
+9 paths, 9 operations, all under `/v1/` (URI versioning is replayed in the generator, so paths render correctly):
+
+| Method | Path | Tag | Statuses |
+|---|---|---|---|
+| POST | `/v1/auth/tokens` | Auth | 201, 400, 403, 429 |
+| POST | `/v1/transfers` | Transfers | 201, 400, 401, 403, 404, 409, 422, 429, 500 |
+| POST | `/v1/transfers/fx` | Transfers | 201, 400, 401, 403, 404, 409, 422, 429, 500 |
+| POST | `/v1/transfers/reversals` | Transfers | 201, 400, 401, 404, 409, 422, 429, 500 |
+| GET | `/v1/accounts/{accountId}/balance` | Accounts | 200, 401, 403, 404, 429, 500 |
+| GET | `/v1/accounts/{accountId}/statement` | Accounts | 200, 401, 403, 429, 500 |
+| POST | `/v1/accounts/{accountId}/deposits` | Accounts | 201, 400, 401, 403, 404, 409, 422, 429, 500 |
+| POST | `/v1/accounts/{accountId}/withdrawals` | Accounts | 201, 400, 401, 403, 404, 409, 422, 429, 500 |
+| GET | `/v1/reconciliation` | Reconciliation | 200, 401, 403, 429, 500 |
+
+Every 4xx/5xx is `application/problem+json` → `ProblemDetailsDto` (which `implements ProblemDetails`, so the filter and the docs can't drift). Domain codes in each description come from the README table only. `/v1/transfers/reversals` has no 403 because it carries no `@OwnedAccounts` metadata — the class guard short-circuits.
+
+**Non-obvious bits, as specified:** all monetary fields are `type: 'string'` (`MoneyDto.amount`, `FxTransferDto.rate`, `rate`, `balance`, `balances`, trial-balance and FX-position figures); `Idempotency-Key` is declared on the 5 POSTs under transfers/accounts and nowhere else; each of those descriptions states the `replayed: true` replay behavior; `/v1/reconciliation` documents the `ledger:audit` requirement and the 403 a customer token gets. `IssueTokenDto` moved to `iam/dto/`.
+
+**Verification:** `tsc --noEmit` clean; `test:arch` clean (133 modules); `test:unit` 121/121; `openapi` emits successfully. `test:dead-code` still reports exactly its pre-existing baseline (8 unused files — all `src/test/e2e/*`, whose `.e2e-spec.ts` names don't match knip's `*.spec.ts` entry pattern — plus 6 unused exports, 3 unused types, 1 hint). My changes add zero findings; I left the pre-existing ones alone as out of scope. I also booted `dist/main` and confirmed `/docs` returns 200 with the UI bundle loading, and the live 401 body matches `ProblemDetailsDto` field-for-field.
+
+**Three things worth flagging:**
+
+1. **`DocumentBuilder` lives in `src/shared/http/openapi.ts`, not inline in `main.ts`.** Both `main.ts` and the `openapi` script need the identical document; duplicating the builder would let `/docs` and the committed JSON drift. `main.ts` imports and calls it.
+
+2. **I added a `/docs`-scoped `helmet()` with a relaxed CSP.** The global `script-src 'self'` blocks Swagger UI's inline bootstrap, so the UI rendered blank. The override applies to that path only and only when `isProduction` is false — I verified `/v1/reconciliation` still returns the untouched policy.
+
+3. **`POST /v1/transfers/reversals` has no ownership check** — no `@OwnedAccounts`, so any authenticated caller can reverse any entry by UUID. That's pre-existing behavior, not something I changed or documented as a flaw, but it looks like a real authorization gap rather than an intentional design choice.
+
+`docs/openapi.json` is untracked and not gitignored — I left committing it to you, since the working tree has a lot of unrelated in-flight reconciliation work.
+
+---
+
+## Session Entry
+
+PROMPT:
+Add a seed command that populates the development database with a demo ledger.
+
+## Deliverable
+- src/modules/ledger/infrastructure/seed/seed.ts exporting `runSeed(app)`.
+- scripts/seed.ts: boots a Nest application context from AppModule, calls
+  runSeed, logs a summary, exits 0.
+- npm script `seed` and a `make seed` target that depends on nothing (the
+  developer runs `make up && make migrate` first).
+
+## Accounts to create
+Use Account.open and context.accounts.insert through UNIT_OF_WORK.
+
+System (ownerId null, allowsNegativeBalance true):
+  system:settlement:USD    ASSET
+  system:settlement:MXN    ASSET
+  system:fx_clearing:USD   LIABILITY
+  system:fx_clearing:MXN   LIABILITY
+
+Customers (LIABILITY, allowsNegativeBalance false):
+  customer:sergio:USD   owner user-sergio
+  customer:sergio:MXN   owner user-sergio
+  customer:maria:USD    owner user-maria
+  customer:merchant:USD owner user-merchant
+
+## History to create
+Post it through the real handlers (PostCashMovementHandler,
+PostTransferHandler, PostFxTransferHandler), never by inserting rows — the seed
+must produce a book the system could actually have reached, hash chain
+included.
+
+  deposit 5000.00 USD to customer:sergio:USD
+  deposit 1200.00 USD to customer:maria:USD
+  transfer 250.00 USD sergio -> merchant
+  transfer 75.50 USD maria -> merchant
+  fx 400.00 USD sergio -> customer:sergio:MXN at 17.00000000
+  deposit 300.00 USD to customer:merchant:USD
+
+## Requirements
+- Idempotent: fixed idempotency keys (`seed-1`, `seed-2`, ...) so re-running
+  changes nothing. Account inserts must tolerate an existing row.
+- Refuse to run when AppConfigService.isProduction is true.
+- Print a table of final balances and the reconciliation status at the end.
+- Do not touch existing tests or add exports nothing imports (knip is a gate).
+
+## Verify
+yarn tsc --noEmit; make up && make migrate && yarn seed; yarn seed again and
+confirm the second run leaves entry and posting counts unchanged; then
+yarn test:arch && yarn test:dead-code.
+
+OUTPUT:
+
+Files changed during this interaction:
+- `akefile`
+- `scripts/seed.ts`
+- `src/modules/ledger/infrastructure/seed/`
+
+Claude response:
+Done. All gates pass.
+
+## What was added
+
+**`src/modules/ledger/infrastructure/seed/seed.ts`** — exports `runSeed(app)`:
+- Refuses to run when `AppConfigService.isProduction` is true (throws before touching the database).
+- Opens the 8 accounts via `Account.open` + `context.accounts.insert` inside one `UNIT_OF_WORK` transaction. Existence is *checked* (`findById`) rather than the duplicate-key error caught — a constraint violation would abort the whole transaction and take the remaining inserts with it.
+- Posts the 6 movements through `PostCashMovementHandler` / `PostTransferHandler` / `PostFxTransferHandler` with fixed keys `seed-1`…`seed-6`, sequentially (the transfers spend what the deposits credited). Nothing is inserted directly, so the book carries real postings, materialised balances, outbox rows and hash chain.
+- Returns a summary: per-account created/existing, per-entry posted/replayed, final balances via `GetBalanceHandler`, and the report from `ReconcileHandler`.
+
+**`scripts/seed.ts`** — boots an application context from `AppModule` (no HTTP server), calls `runSeed`, renders the tables, `process.exit(0)`.
+
+**`package.json`** `seed` script and a `make seed` target (depends on nothing).
+
+## Verification
+
+`yarn tsc --noEmit` clean. First run created 8 accounts and posted 6 movements; balances came out as expected (sergio USD 4350.00, maria 1124.50, merchant 625.50, sergio MXN 6800.00, fx_clearing:MXN −6800.00), reconciliation `BALANCED (0 breaks)`, hash chain intact over 6 entries. Second run: all 8 accounts "already present", all 6 movements "replayed"; database counts unchanged at 8 accounts / 6 entries / 14 postings / 6 outbox rows. `yarn test:arch` (no violations) and `yarn test:dead-code` (knip clean — it picks `scripts/seed.ts` up as an entry from the npm script, so no config change was needed) both pass, plus `yarn test` 121/121 and lint clean on the new files.
+
+One thing worth flagging: `make migrate` failed for me with `relation "accounts" already exists` — the migrations are not re-runnable and your dev database already had all three applied. That's pre-existing behaviour, unrelated to the seed; the schema was in place, so I proceeded. `src/test/e2e/helpers/seed.ts` shows as modified in git, but that predates this session — I didn't touch it or any test.
+
+---
+
+## Session Entry
+
+PROMPT:
+make the migrations idempotent so make migrate can re-run
+
+OUTPUT:
+
+Files changed during this interaction:
+- `igrations/001_initial_schema.sql`
+- `igrations/002_fx_quotes.sql`
+- `igrations/003_outbox.sql`
+
+Claude response:
+`make up && make migrate && yarn seed` now runs end to end, repeatedly.
+
+## What changed
+
+**Tables and indexes** (all three files) → `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS`. The named `CONSTRAINT` clauses ride along inside the table definitions.
+
+**Functions** were already `CREATE OR REPLACE`.
+
+**Triggers** — the interesting part:
+- `journal_entries_append_only` and `postings_append_only` use `CREATE OR REPLACE TRIGGER` (PG 14+; compose pins `postgres:16`). This updates the definition in place, with no window where the table sits unprotected the way `DROP` + `CREATE` would leave.
+- `postings_entry_must_balance` can't: Postgres explicitly rejects `CREATE OR REPLACE CONSTRAINT TRIGGER`. It's wrapped in a `DO` block that creates it only when `pg_trigger` doesn't already have it — so it too is never dropped. Nothing is lost, because the trigger's actual behaviour lives in `assert_entry_balanced()`, which is replaced on every run.
+
+I deliberately did **not** put `BEGIN`/`COMMIT` in the files: `src/test/integration/helpers/database.ts` concatenates every migration into a single `query()` call, so transaction-control statements there would be at best noisy and at worst would commit early.
+
+## Verification
+
+- Fresh scratch database (created alongside the dev one, then dropped): all three files applied three times in a row, converging to 7 tables, 3 triggers, 16 indexes — identical to the dev database.
+- `make migrate` twice against the populated dev database: both succeed, 15 "already exists, skipping" notices on the second, and the seeded data is untouched (8 accounts / 6 entries / 14 postings).
+- Guards still bite after re-migration: `UPDATE journal_entries` and `DELETE FROM postings` both raise *"append-only; corrections must be recorded as reversal entries"*.
+- Full suites green — 121 unit, 47 integration, 23 e2e — which matters because the integration harness rebuilds the test database from these exact files.
+
+One caveat worth knowing: `IF NOT EXISTS` matches on name only. A table that exists with a *different* shape is left alone rather than reconciled, so this makes re-running safe but is not schema-drift detection. If you want that, the next step is a `schema_migrations` ledger table with `make migrate` skipping files already recorded — say the word and I'll add it.
+
+---
+
+## Session Entry
+
+PROMPT:
+Add a demo-only endpoint that corrupts the ledger, so the reconciliation report
+can be shown catching it.
+
+## Deliverable
+src/modules/ledger/infrastructure/http/demo-tamper.controller.ts
+
+POST /v1/demo/tamper
+body: { kind: 'EDIT_BALANCE' | 'EDIT_POSTING' | 'DELETE_ENTRY', target?: string }
+  EDIT_BALANCE  — add 50.00 to account_balances for `target` (an accountId)
+                  without writing a posting
+  EDIT_POSTING  — change amount_minor on one posting of entry `target`
+  DELETE_ENTRY  — remove entry `target` and everything referencing it
+
+Response: { kind, target, note } describing what was broken.
+
+## Gating — all three, not one
+1. The controller is only registered in LedgerModule when
+   AppConfigService.demoMode is true. When it is off the route must not exist
+   at all and 404, rather than existing and refusing.
+2. @RequiredScopes('ledger:audit') via ScopesGuard.
+3. Every call logs at warn level with the caller's subject, the kind and the
+   target.
+
+## Implementation notes
+- journal_entries and postings have BEFORE UPDATE OR DELETE triggers. Use
+  ALTER TABLE ... DISABLE TRIGGER, mutate, then re-enable in a finally block —
+  the same pattern as
+  src/test/integration/ledger/hash-chain.integration.spec.ts.
+- account_balances has no trigger, so EDIT_BALANCE needs no disabling. That
+  asymmetry is the point: one attack needs privileges the other does not.
+- DELETE_ENTRY must also clear postings, outbox_events and idempotency_records
+  that reference the entry, or the foreign keys reject it.
+- Validate `target` with a DTO. An unknown target is 404, not 500.
+
+## Constraints
+- test:arch forbids infrastructure/http importing /domain/(services|entities)/
+  or /infrastructure/persistence/. Take the DataSource by token.
+- Add an e2e spec: the route 404s when demoMode is false, 403 with a customer
+  token, and after EDIT_BALANCE the reconciliation report reports
+  BREAKS_FOUND with exactly one balance discrepancy.
+- Document the endpoint in the README under a "Demo mode" heading, stating
+  plainly that it exists to prove the reconciliation works and never ships
+  enabled.
+
+OUTPUT:
+
+Files changed during this interaction:
+- `rc/app.module.ts`
+- `src/modules/ledger/infrastructure/http/demo-tamper.controller.ts`
+- `src/modules/ledger/infrastructure/http/dto/demo-tamper.dto.ts`
+- `src/test/e2e/demo-tamper-disabled.e2e-spec.ts`
+- `src/test/e2e/demo-tamper.e2e-spec.ts`
+
+Claude response:
+Done. All gates green: `tsc`, `test:arch` (no violations), `knip`, and all three suites (121 unit / 47 integration / 35 e2e).
+
+## What was added
+
+**`src/modules/ledger/infrastructure/http/demo-tamper.controller.ts`** — `POST /v1/demo/tamper`, taking `DataSource` by the `DATA_SOURCE` token so `test:arch` stays clean.
+
+- `EDIT_BALANCE` — one `UPDATE` adding 50.00 (in the account's own currency, via `Money`/`Currency`) to `account_balances`. No trigger to disable.
+- `EDIT_POSTING` / `DELETE_ENTRY` — `ALTER TABLE ... DISABLE TRIGGER` → mutate → re-enable in a `finally`, per `hash-chain.integration.spec.ts`. `DELETE_ENTRY` clears `outbox_events`, `idempotency_records` and `postings`, and also NULLs `reversal_of` on any entry pointing at the target (that FK would otherwise reject the delete — the integration spec doesn't hit this case, but the endpoint can).
+- Unknown target → 404. A `target` that isn't even a UUID is rejected as 404 before it reaches Postgres, which would otherwise raise `22P02` and surface as a 500.
+
+**`dto/demo-tamper.dto.ts`** — `TamperDto` (`@IsIn` on kind, `@Matches`/`@MaxLength` on target) and `TamperResponse`.
+
+## The three gates
+
+1. `LedgerModule.register()` returns a `DynamicModule` whose `controllers` are `[]` when demo mode is off; `AppModule` now imports `LedgerModule.register()`. I read the flag via `loadAppConfig()` rather than injecting `AppConfigService` — **controllers are decided while the module graph is built, before any provider exists**, so DI isn't available at that point. It's the same validated view of the env that `AppConfigService.demoMode` serves.
+2. `@UseGuards(ScopesGuard)` + `@RequiredScopes('ledger:audit')`.
+3. `logger.warn` with subject, kind and target — emitted *before* the work, so failed attempts are on the record too.
+
+## Tests
+
+The 404-when-off case is in a **separate spec file**, `demo-tamper-disabled.e2e-spec.ts`. `app.module.ts` reads `DEMO_MODE` the moment it's evaluated and the graph is fixed from then on, so both settings can't coexist in one file's module registry — Jest gives each test file its own. Both files set the flag, then load `helpers/app` via `require` (the suite compiles to CommonJS, where `import()` needs `--experimental-vm-modules`) and restore the prior value in `afterAll`.
+
+`demo-tamper.e2e-spec.ts` covers 403 with a customer token, `EDIT_BALANCE` → `BREAKS_FOUND` with exactly one balance discrepancy and an intact chain, plus `EDIT_POSTING`, `DELETE_ENTRY`, the 404 cases, and an assertion that the append-only triggers are back on afterwards.
+
+## Also
+
+- README gained a `## Demo mode` section stating plainly that it exists to prove reconciliation works and never ships enabled, with the privilege asymmetry between the kinds spelled out.
+- I regenerated `docs/openapi.json` (untracked, and already generated with demo mode on — it lists `/v1/auth/tokens`); it now has 10 paths including `/v1/demo/tamper`.
+- Per CLAUDE.md I did **not** touch `docs/home-assesment/ai-sessions.md`.
+
+One thing worth flagging: the demo controller is the only place outside `infrastructure/persistence/` that writes SQL, which contradicts the README's "the only place SQL lives". I kept it there deliberately — there's no use case for corrupting a ledger — and noted the exception in both the README tree and the new section rather than leaving the claim quietly false.
+
+---

@@ -22,6 +22,7 @@ yarn test:unit             # pure domain, no IO, no Docker needed
 
 make up                    # Postgres 16, waits for healthcheck
 make migrate               # schema, triggers and constraints
+make seed                  # a small demo book: 8 accounts, 6 movements
 yarn test:integration      # real database
 
 yarn start:dev             # the API on http://localhost:3000
@@ -33,7 +34,7 @@ yarn test:dead-code        # unused files, exports and dependencies
 The domain suite runs without a database at all. That separation is the point
 of the hexagonal boundary, not an accident.
 
-<!-- Pending to update: make seed, make demo -->
+<!-- Pending to update: make demo -->
 
 ---
 
@@ -156,6 +157,7 @@ framework imports, so they can be exercised without booting anything.
 | Command | What it does |
 |---|---|
 | `PostTransfer` | Moves an amount between two accounts in one currency |
+| `RequestQuote` | Issues a rate the bank commits to for a bounded window |
 | `PostFxTransfer` | Moves value across currencies: one entry, four postings, two balanced blocks |
 | `PostCashMovement` | Deposits and withdrawals — the same movement mirrored, so they share a handler |
 | `ReverseEntry` | Records the opposite of an entry; the original is never touched |
@@ -195,6 +197,62 @@ rate rather than accepted from the caller: taking both sides from the request
 would mean two sources of truth for one number, and the one that disagreed
 would be the customer's.
 
+### FX quotes
+
+The rate itself is not taken from the request either. A caller asks for a price,
+gets one back with an expiry, and spends it:
+
+```
+POST /v1/quotes            { "fromCurrency": "USD", "toCurrency": "MXN" }
+  -> { "quoteId": "...", "rate": "17.05000000",
+       "expiresAt": "...", "expiresInSeconds": 300 }
+
+POST /v1/transfers/fx      { ..., "quoteId": "...", "toCurrency": "MXN" }
+```
+
+Three things follow from that, and they are the reason it is not just a
+parameter:
+
+**The customer is charged the number they were shown.** The price is read from
+the book at posting time. A client cannot post at a rate the bank never
+committed to, and cannot be posted at a rate that moved between the screen and
+the confirm button.
+
+**A price is honoured once.** `fx_quotes.consumed_by_entry` records which entry
+spent a quote, so the rate an entry was priced at is answerable after the fact
+rather than inferred. A second attempt is refused.
+
+**Consumption is part of the transfer.** The quote is spent in the transaction
+that writes the entry, so a transfer that rolls back — insufficient funds, a
+frozen account — leaves the quote live and usable. A quote is never burned by a
+movement that did not happen.
+
+The race is settled by a compare-and-set rather than a lock:
+
+```sql
+UPDATE fx_quotes SET consumed_at = $3, consumed_by_entry = $2
+ WHERE id = $1 AND consumed_at IS NULL
+```
+
+Two transfers can both read the same quote as unconsumed. The second `UPDATE`
+blocks on the row, re-evaluates its `WHERE` once the first commits, matches
+nothing, and rolls its entry back. The entity's own `assertUsableAt` catches the
+ordinary sequential case and gives a clear error; the `WHERE` clause is what
+holds when two callers arrive at the same instant. Both are tested, and removing
+the `WHERE` clause fails the concurrency spec while leaving the sequential one
+green — which is how we know they are covering different things.
+
+Quoting is deliberately **not** idempotent: every call issues a new quote,
+because a price is a fresh promise rather than a repeated result. Posting
+against a quote is idempotent as usual, and a replayed key returns the stored
+response without reading the quote at all — so retrying a successful transfer
+never trips over the quote it already spent.
+
+`RateProvider` is a port. The shipped adapter is a fixed table, which is honest
+about being a stand-in; a real desk would put a market feed and a spread behind
+the same interface without anything above it changing. The window is
+`FX_QUOTE_TTL_SECONDS` (default 300).
+
 ---
 
 ## HTTP API
@@ -206,12 +264,18 @@ token endpoint.
 |---|---|---|
 | `POST` | `/v1/auth/tokens` | Demo-mode only; stands in for an identity provider |
 | `POST` | `/v1/transfers` | Same-currency transfer |
-| `POST` | `/v1/transfers/fx` | Cross-currency transfer |
-| `POST` | `/v1/transfers/reversals` | Reverse an entry |
+| `POST` | `/v1/quotes` | Request an FX rate, valid for a bounded window |
+| `POST` | `/v1/transfers/fx` | Cross-currency transfer, priced by a quote |
+| `POST` | `/v1/transfers/reversals` | Reverse an entry. Requires `ledger:reverse` |
 | `POST` | `/v1/accounts/:id/deposits` | Deposit |
 | `POST` | `/v1/accounts/:id/withdrawals` | Withdrawal |
 | `GET` | `/v1/accounts/:id/balance` | Current balance |
 | `GET` | `/v1/accounts/:id/statement` | Entries that touched the account |
+| `GET` | `/v1/reconciliation` | Does the book still add up? Requires `ledger:audit` |
+
+Demo mode adds two more routes, `POST /v1/auth/tokens` and
+`POST /v1/demo/tamper` — see [Demo mode](#demo-mode). Neither exists in a
+production deployment.
 
 **Tokens are RS256.** Verification needs only the public key, so a service that
 checks tokens never has to hold the power to mint them. The accepted algorithm
@@ -221,6 +285,11 @@ a token declares is how `alg: none` and HS256-with-the-public-key attacks work.
 **Every write requires an `Idempotency-Key` header.** The server does not
 generate one: a key the client did not choose cannot survive the client
 retrying, which is the only case it exists for.
+
+**Reversals are an operator action, not a customer one.** A reversal names an
+entry, not an account, so there is nothing for the ownership guard to check —
+and a customer disputing a charge is not the same thing as the bank correcting
+its own record. It sits behind a `ledger:reverse` scope.
 
 **Ownership is checked before the handler runs.** A route declares which
 request fields must belong to the caller (`@OwnedAccounts('fromAccountId')`)
@@ -257,14 +326,20 @@ web expresses it. Domain code never mentions a status code.
 |---|---|---|
 | `NON_POSITIVE_AMOUNT` | 400 | Amount was zero or negative |
 | `INVALID_EXCHANGE_RATE` | 400 | Rate was zero, negative, or too precise |
+| `UNSUPPORTED_CURRENCY_PAIR` | 400 | No price is available for that pair |
+| `SAME_CURRENCY_QUOTE` | 400 | A currency cannot be quoted against itself |
 | `INVALID_ACCOUNT_REFERENCE` | 400 | Account id was blank |
 | `UNKNOWN_ACCOUNT` | 404 | No such account |
 | `ENTRY_NOT_FOUND` | 404 | No such entry |
+| `QUOTE_NOT_FOUND` | 404 | No such quote |
 | `ACCOUNT_FROZEN` / `ACCOUNT_CLOSED` | 409 | Account cannot receive postings |
 | `ENTRY_ALREADY_REVERSED` | 409 | A reversal already exists |
 | `IDEMPOTENT_REQUEST_IN_FLIGHT` | 409 | Same key still executing; retry shortly |
+| `QUOTE_EXPIRED` | 409 | The price is no longer honoured; request a new one |
+| `QUOTE_ALREADY_USED` | 409 | The quote priced an entry already |
 | `INSUFFICIENT_FUNDS` | 422 | Balance would go negative |
 | `CURRENCY_MISMATCH` / `CURRENCY_NOT_ACCEPTED` | 422 | Wrong currency for the account |
+| `QUOTE_CURRENCY_MISMATCH` | 422 | The quote prices a different pair |
 | `SAME_ACCOUNT_TRANSFER` | 422 | Source equals destination |
 | `IDEMPOTENCY_CONFLICT` | 422 | Same key, different payload |
 | `UNBALANCED_ENTRY`, `LEDGER_INTEGRITY_VIOLATION`, `INVALID_STORED_VALUE` | 500 | An invariant was bypassed — the caller did nothing wrong |
@@ -277,6 +352,23 @@ reported as the caller's mistake.
 ---
 
 ## Persistence
+
+### Migrations
+
+Plain `.sql` files applied by a small runner (`yarn migrate` / `make migrate`)
+that records each one in `schema_migrations` with a checksum.
+
+Re-running is safe and reports everything skipped. **Editing a file that has
+already been applied aborts the run**, naming the file — a migration that
+changed after running means the schema and the file have diverged, and silently
+doing nothing is how nobody finds out. A migration that has run is immutable;
+corrections are new files, which is the same discipline the ledger imposes on
+its own entries.
+
+The runner is shared with the integration suite, so tests can never pass against
+a schema development would not produce. See
+[ADR-003](docs/adr/20260825-210000-plain-sql-migrations.md) for why not
+TypeORM's migration CLI.
 
 ### Two layers of defence
 
@@ -432,6 +524,11 @@ Each row is a promise, the mechanism behind it, and the test that proves it.
 | No currency mixing | One account, one currency; cross-currency operations throw `CurrencyMismatchError` | `unit/money.spec.ts` |
 | Correct precision per currency | `Currency` carries its decimal exponent — USD 2, JPY 0; nothing assumes ×100 | `unit/money.spec.ts` |
 | Impossible rates rejected | `ExchangeRate` validates positivity and scale, and carries its direction | `unit/exchange-rate.spec.ts` |
+| A customer is charged the rate they were shown | The rate is read from the stored quote at posting time, never from the request | `integration/ledger/quotes.integration.spec.ts` |
+| A price is honoured once | `consumed_by_entry` records which entry spent the quote; a second attempt is refused | same |
+| …even when two callers arrive together | Consumption is a compare-and-set (`WHERE consumed_at IS NULL`), so exactly one of two racing transfers posts | same |
+| A dead price cannot be spent | `assertUsableAt` refuses consumed, expired and wrong-pair quotes in one place, before any balance is read | `unit/ledger/fx-quote.spec.ts` |
+| A refused transfer does not burn its quote | Consumption shares the transfer's transaction, so a rollback leaves the quote live | `integration/ledger/quotes.integration.spec.ts` |
 | Books always balance, per currency | Invariant asserted before construction — an unbalanced `JournalEntry` cannot exist in memory | `unit/ledger/journal-entry.spec.ts` |
 | …and hold even if the app is bypassed | Deferred constraint trigger re-checks per-currency balance at `COMMIT`, so unbalanced entries cannot be written from `psql` either | `integration/ledger/persistence.invariants.integration.spec.ts` |
 | Sign lives in direction | `Posting` rejects zero and negative amounts; `CHECK (amount_minor > 0)` mirrors it in the schema | `unit/ledger/posting.spec.ts` |
@@ -443,12 +540,17 @@ Each row is a promise, the mechanism behind it, and the test that proves it.
 | Corrupt rows fail loudly | Stored enums are parsed at the mapper boundary, never cast | `unit/ledger/account.spec.ts` |
 | Driver failures do not leak | Check violations are translated to domain errors by constraint name; the deferred one becomes `LedgerIntegrityError` at commit | `integration/ledger/persistence.invariants.integration.spec.ts` |
 | No precision loss crossing the driver | `BIGINT` columns read as strings and converted with `BigInt()`, never `Number()` | `integration/ledger/persistence.balances.integration.spec.ts` |
+| A changed migration cannot slip through | `schema_migrations` stores a checksum per file; a file edited after being applied aborts the run instead of being skipped | `integration/migrator.integration.spec.ts` |
 | Balances are verifiable | Materialised balance can be recomputed from postings and compared | `integration/ledger/persistence.balances.integration.spec.ts` |
 | Nobody is told about money that did not move | The outbox event is written in the entry's transaction, so a rollback takes both | `integration/ledger/outbox.integration.spec.ts` |
 | Delivery survives a broken broker | Exponential backoff and retry; parked after five attempts rather than dropped | `integration/ledger/outbox.integration.spec.ts` |
 | An event is not published twice | Claimed rows are marked delivered in the same transaction | `integration/ledger/outbox.integration.spec.ts` |
 | An edited row is detectable | Each entry hashes its content and its predecessor; the verifier separates an altered entry from a removed one | `integration/ledger/hash-chain.integration.spec.ts` |
 | Even with the triggers disabled | The suite disables the append-only triggers, tampers, and the chain still reports the break | `integration/ledger/hash-chain.integration.spec.ts` |
+| The book can be proved sound on demand | Trial balance per currency, materialised versus recomputed balances, and the hash chain, in one transaction | `integration/ledger/reconciliation.integration.spec.ts` |
+| A balance edited without a posting is caught | Every balance is recomputed from its postings and compared | `integration/ledger/reconciliation.integration.spec.ts` |
+| The SQL and the domain agree on account types | A test asserts the reconciliation query's normal-side expression matches `Account.normalBalance` | `integration/ledger/reconciliation.integration.spec.ts` |
+| The whole book is not customer-readable | The reconciliation endpoint requires a `ledger:audit` scope no customer token carries | `e2e/reconciliation.e2e-spec.ts` |
 
 | No overdraft under contention | Balances are locked before they are read, so the decision to allow a movement is made on a value nobody else can change | `integration/ledger/transfer.concurrency.integration.spec.ts` |
 | No lost updates | 50 concurrent transfers each apply exactly once | same |
@@ -459,12 +561,127 @@ Each row is a promise, the mechanism behind it, and the test that proves it.
 | Every movement rule is covered | `planEntry` is pure, so frozen accounts, currency mismatches and overdrafts are exhaustively unit tested | `unit/ledger/posting.service.spec.ts` |
 
 | Nobody moves someone else's money | Ownership guard resolves the accounts named by the route and compares them to the token subject before the handler runs | `e2e/authorization.e2e-spec.ts` |
+| Routes that name no account are not left open | A reversal identifies an entry, so ownership cannot apply; it requires a `ledger:reverse` scope instead | `e2e/authorization.e2e-spec.ts` |
 | Tokens cannot be forged with a public key | RS256 with the algorithm pinned on verification, plus issuer and audience checks | `e2e/authentication.e2e-spec.ts` |
 | Unknown input is rejected, not ignored | `ValidationPipe` with `whitelist` and `forbidNonWhitelisted`; amounts are decimal strings, never numbers | `e2e/validation.e2e-spec.ts` |
 | One caller cannot exhaust the service | Rate limiting tracked by token subject when authenticated, by IP otherwise | `e2e/rate-limit.e2e-spec.ts` |
 | Failures never leak internals | RFC 9457 problem details; 5xx responses carry a trace id and nothing else | `e2e/errors.e2e-spec.ts` |
 
-<!-- Pending to update: reconciliation -->
+### Reconciliation
+
+`GET /v1/reconciliation` answers one question: does the book still add up? Three
+independent checks, because they fail for different reasons.
+
+**Trial balance.** Across every posting, per currency, debits must equal
+credits. Catches anything that wrote a leg without its counterpart.
+
+**Materialised versus recomputed.** Every account balance is recomputed from
+its postings and compared to the stored one. Catches a balance edited without a
+matching movement — the fraud a stored balance invites and a derived one does
+not.
+
+**Hash chain.** Every entry is rehashed and relinked, separating an altered
+entry from a removed one.
+
+One edit usually trips more than one check, and that redundancy is the point: a
+book that fails three ways is easier to trust than one that fails none because
+only one thing was ever looked at.
+
+All four reads run in a single transaction, so the report describes one
+consistent moment rather than four slightly different ones.
+
+The FX position is **reported, never flagged**. Clearing accounts holding
+dollars and short pesos is what a currency desk is; treating an open position
+as a break would make the report cry wolf on every exchange.
+
+The endpoint sits behind a `ledger:audit` scope. It exposes the whole book, so
+no customer token reaches it.
+
+#### Known duplication: the normal-balance rule
+
+The aggregation runs in the database, so the rule that decides which side an
+account increases on is restated in SQL alongside the domain's
+`normalBalanceOf`. Two copies of one rule is a real risk, and rather than
+pretend otherwise there is a test that asserts the SQL expression and the domain
+agree for every account type. Removing the duplication would mean pulling every
+posting into the process to aggregate it, which trades a tested duplication for
+an untenable query.
+
+---
+
+## Demo mode
+
+`DEMO_MODE` exists so the reconciliation report can be **shown** catching a
+corrupted ledger rather than merely asserted to. It is never on in production —
+the environment schema refuses to boot with `DEMO_MODE=true` under
+`NODE_ENV=production`.
+
+| Method | Path | Purpose |
+|---|---|---|
+| `POST` | `/v1/auth/tokens` | Stands in for an identity provider |
+| `POST` | `/v1/demo/tamper` | Corrupts the ledger on purpose. Requires `ledger:audit` |
+
+### `POST /v1/demo/tamper`
+
+Writes damage that no application code path can write, so that
+`GET /v1/reconciliation` has something to find. The body names what to break:
+
+| `kind` | `target` | What it does |
+|---|---|---|
+| `EDIT_BALANCE` | account id | Adds `50.00` to the stored balance with no posting behind it |
+| `EDIT_POSTING` | entry id | Raises one leg of the entry by `50.00` |
+| `DELETE_ENTRY` | entry id | Removes the entry, its postings, outbox events and idempotency records |
+
+The response says what was broken, in words, so the report is read against a
+stated expectation rather than a guess:
+
+```json
+{
+  "kind": "EDIT_BALANCE",
+  "target": "customer:sergio:USD",
+  "note": "Added 50.00 USD to the stored balance of customer:sergio:USD without a posting to justify it. ..."
+}
+```
+
+**The three kinds do not cost the same, and that is the interesting part.**
+`account_balances` is a derived cache with no append-only trigger, so
+`EDIT_BALANCE` is one `UPDATE` — anyone who can write to the database can do
+it, and the hash chain never notices because nothing in the journal moved. Only
+the recomputed-versus-stored check sees it. `EDIT_POSTING` and `DELETE_ENTRY`
+have to `ALTER TABLE ... DISABLE TRIGGER` first, which is table-owner
+privilege, and they trip several checks at once. The journal is defended; the
+cache derived from it is not; reconciliation is what notices when the two stop
+agreeing.
+
+The triggers are put back in a `finally` block. Leaving the journal unprotected
+because a demo request failed would be a worse bug than the one the endpoint
+exists to demonstrate.
+
+It is also the one place outside `infrastructure/persistence/` that writes SQL,
+and deliberately so: it takes the `DataSource` by token rather than going
+through the unit of work, because there is no use case for corrupting a ledger.
+Every write path the application owns refuses to do this, which is the point.
+
+### Three gates, not one
+
+1. **The route does not exist when demo mode is off.** `LedgerModule.register()`
+   adds the controller to the module graph only when `DEMO_MODE` is on, so with
+   it off the router answers `404` — the handler is absent, not merely
+   unwilling. A route that exists and refuses is still a route: it appears in
+   the OpenAPI document and is one misconfigured guard away from working.
+2. **It requires the `ledger:audit` scope**, enforced by `ScopesGuard`. A
+   customer token gets `403`.
+3. **Every call is logged at warn level** with the calling subject, the kind and
+   the target — before the work, so an attempt that fails validation or names an
+   unknown target is on the record too.
+
+`src/test/e2e/demo-tamper.e2e-spec.ts` covers the scope gate and each kind
+against the report; the `404`-when-off case needs its own module registry and so
+lives in `demo-tamper-disabled.e2e-spec.ts`.
+
+**This never ships enabled.** It is a demonstration aid: it exists to prove the
+reconciliation report works, and deleting it deletes files rather than editing
+them.
 
 ---
 
@@ -476,6 +693,8 @@ migrations/
 
 src/
 ├── shared/
+│   ├── config/                       typed, validated at boot
+│   ├── database/                     migration runner
 │   ├── http/                         problem details, request correlation
 │   └── kernel/                       generic financial primitives
 │   ├── decimal.ts                    parsing, formatting, half-even division
@@ -490,27 +709,30 @@ src/
     ├── application/                  use cases — plain classes, no framework
     │   ├── idempotency.ts            runOnce: the protocol every command shares
     │   ├── commands/                 transfer, fx-transfer, cash-movement,
-    │   │                             reverse-entry
+    │   │                             request-quote, reverse-entry
     │   └── queries/                  balance, statement
     │
     ├── domain/                       the accounting context — pure TypeScript
     │   ├── value-objects/direction.ts
-    │   ├── entities/                 posting, account, journal-entry
+    │   ├── entities/                 posting, account, journal-entry, fx-quote
     │   ├── services/
     │   │   ├── double-entry.validator.ts   THE INVARIANT
     │   │   ├── posting.service.ts          may this money move?
-    │   │   └── hash-chain.ts               tamper evidence
+    │   │   ├── hash-chain.ts               tamper evidence
+    │   │   └── reconciliation.ts           does the book add up?
     │   ├── ports/                    account, journal, balance, idempotency,
-    │   │                             unit-of-work
+    │   │                             quote, rate-provider, unit-of-work
     │   └── errors/                   domain errors with stable codes
     │
     ├── infrastructure/http/          controllers, DTOs, ownership guard
     ├── infrastructure/outbox/        worker, dispatcher, publisher adapter
+    ├── infrastructure/pricing/       rate provider adapter — a fixed table
     └── infrastructure/persistence/   adapters — the only place SQL lives
+    │                                 (bar the demo tamper route, on purpose)
         ├── unit-of-work.postgres.ts  transaction boundary
         ├── idempotency.store.ts      claim / complete / replay / conflict
         ├── mappers/                  row ⇄ domain, explicit both ways
-        └── repositories/             account, journal, balance
+        └── repositories/             account, journal, balance, quote
 
 src/test/
 ├── fixtures/       pure builders, shared by every suite
@@ -526,7 +748,7 @@ src/test/
 posting, entry. Dependencies always point inward: `infrastructure` and
 `application` know `domain`, never the reverse.
 
-<!-- Pending to update: fx/, reconciliation/, infra/terraform/, web/ -->
+<!-- Pending to update: infra/terraform/, web/ -->
 
 ---
 

@@ -10,7 +10,7 @@ import type { Request } from 'express';
 
 import { TokenService } from './token.service';
 
-export const IS_PUBLIC = 'iam:public';
+const IS_PUBLIC = 'iam:public';
 export const Public = () => SetMetadata(IS_PUBLIC, true);
 
 @Injectable()

@@ -13,6 +13,7 @@ import {
 describe('Error responses', () => {
   let ctx: TestApp;
   let sergio: string;
+  let operator: string;
 
   const server = () => ctx.app.getHttpServer();
 
@@ -46,6 +47,7 @@ describe('Error responses', () => {
     await truncateAll(ctx.dataSource);
     await seedLedger(ctx.app);
     sergio = ctx.issueToken(SERGIO);
+    operator = ctx.issueToken('ops', ['ledger:reverse']);
   });
 
   it('reports insufficient funds with the available balance in the detail', async () => {
@@ -76,7 +78,7 @@ describe('Error responses', () => {
     const reverse = (key: string) =>
       request(server())
         .post('/v1/transfers/reversals')
-        .set('Authorization', `Bearer ${sergio}`)
+        .set('Authorization', `Bearer ${operator}`)
         .set('Idempotency-Key', key)
         .send({ entryId: sent.body.entryId, reason: 'disputed' });
 

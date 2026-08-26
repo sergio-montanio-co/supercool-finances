@@ -30,7 +30,7 @@ export interface TestApp {
   /** The pool the application itself is using — the place to truncate between tests. */
   dataSource: DataSource;
   /** Mints a valid access token for `subject`, bypassing the demo-mode auth route. */
-  issueToken(subject: string): string;
+  issueToken(subject: string, scope?: string[]): string;
 }
 
 /**
@@ -107,7 +107,7 @@ export async function createTestApp(
     dataSource,
     // Same claims the demo `POST /v1/auth/tokens` route issues, but minted
     // directly: e2e specs should not need DEMO_MODE on to authenticate.
-    issueToken: (subject: string) =>
-      tokens.sign({ sub: subject, scope: ['ledger:write'] }),
+    issueToken: (subject: string, scope: string[] = ['ledger:write']) =>
+      tokens.sign({ sub: subject, scope }),
   };
 }

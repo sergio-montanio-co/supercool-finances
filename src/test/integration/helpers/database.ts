@@ -1,5 +1,3 @@
-import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 
 import { config as loadDotenv } from 'dotenv';
 import { DataSource, QueryRunner } from 'typeorm';
@@ -14,8 +12,6 @@ import { ENV_FILES } from '../../../shared/config/env.loader';
  * `<database>_test` database that global-setup.ts creates and migrates once per run.
  */
 
-const PROJECT_ROOT = join(__dirname, '..', '..', '..', '..');
-const MIGRATIONS_DIR = join(PROJECT_ROOT, 'migrations');
 
 const DEFAULT_URL = 'postgresql://supercool:changeme@localhost:5432/ledger';
 
@@ -58,13 +54,6 @@ export function maintenanceDatabaseUrl(): string {
  * applies them in. Read from disk rather than listed here so a new migration is
  * picked up by the suite without a second place to remember to update.
  */
-export function schemaSql(): string {
-  return readdirSync(MIGRATIONS_DIR)
-    .filter((file) => file.endsWith('.sql'))
-    .sort()
-    .map((file) => readFileSync(join(MIGRATIONS_DIR, file), 'utf8'))
-    .join('\n');
-}
 
 export interface TestDataSourceOptions {
   /** Pool ceiling. A value of 1 makes connection leaks observable. */

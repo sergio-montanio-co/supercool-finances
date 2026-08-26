@@ -3,3 +3,4 @@ export const CLOCK = Symbol('Clock');
 export const ID_GENERATOR = Symbol('IdGenerator');
 export const DATA_SOURCE = Symbol('DataSource');
 export const EVENT_PUBLISHER = Symbol('EventPublisher');
+export const RATE_PROVIDER = Symbol('RateProvider');
