@@ -3,6 +3,10 @@
 /node_modules
 /build
 
+/web/dist
+/web/node_modules
+/web/build
+
 # Logs
 logs
 *.log

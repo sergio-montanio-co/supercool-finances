@@ -1,0 +1,185 @@
+@import 'tailwindcss';
+
+@custom-variant dark (&:is(.dark *));
+
+/* Brand scale. These five greens are the whole palette; everything semantic
+   below is expressed in terms of them so a re-tint is one block, not a sweep. */
+@theme {
+  --color-money-50: #f0fdf4;
+  --color-money-300: #86efac;
+  --color-money-500: #16a34a;
+  --color-money-700: #0b6b3a;
+  --color-money-900: #052e1b;
+  --color-ink: #0a0f0d;
+  --color-danger: #dc2626;
+  --color-warn: #d97706;
+
+  --font-sans: 'Montserrat', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  --radius-lg: 0.75rem;
+  --radius-md: 0.5rem;
+  --radius-sm: 0.375rem;
+}
+
+:root {
+  --background: #ffffff;
+  --foreground: var(--color-ink);
+  --card: #ffffff;
+  --card-foreground: var(--color-ink);
+  --popover: #ffffff;
+  --popover-foreground: var(--color-ink);
+  --primary: var(--color-money-700);
+  --primary-foreground: var(--color-money-50);
+  --secondary: var(--color-money-50);
+  --secondary-foreground: var(--color-money-900);
+  --muted: #f4f6f5;
+  --muted-foreground: #5a635e;
+  --accent: var(--color-money-50);
+  --accent-foreground: var(--color-money-900);
+  --destructive: var(--color-danger);
+  --destructive-foreground: #ffffff;
+  --border: #e3e8e5;
+  --input: #dfe5e1;
+  --ring: var(--color-money-500);
+
+  --sidebar: var(--color-money-50);
+  --sidebar-foreground: var(--color-money-900);
+  --sidebar-border: #d7e6dc;
+
+  /* Ledger semantics: a credit leans green, a debit stays ink, a break is
+     the only thing on screen allowed to be red. */
+  --credit: var(--color-money-700);
+  --debit: var(--color-ink);
+  --break: var(--color-danger);
+  /* Deliberately darker than `--color-warn`: amber-600 on white is 3.2:1 and
+     this token carries body text. The dark theme swaps back to a bright amber
+     for the same reason, in the other direction. */
+  --pending: #b45309;
+}
+
+.dark {
+  --background: #06120d;
+  --foreground: #e6f2ea;
+  --card: #0a1912;
+  --card-foreground: #e6f2ea;
+  --popover: #0a1912;
+  --popover-foreground: #e6f2ea;
+  --primary: var(--color-money-500);
+  --primary-foreground: var(--color-money-900);
+  --secondary: #12241b;
+  --secondary-foreground: var(--color-money-50);
+  --muted: #12241b;
+  --muted-foreground: #9bb3a5;
+  --accent: #12241b;
+  --accent-foreground: var(--color-money-50);
+  --destructive: #f87171;
+  --destructive-foreground: #2a0707;
+  --border: #1b3327;
+  --input: #1b3327;
+  --ring: var(--color-money-300);
+
+  --sidebar: #081710;
+  --sidebar-foreground: #d6e9dd;
+  --sidebar-border: #16291f;
+
+  --credit: var(--color-money-300);
+  --debit: #e6f2ea;
+  --break: #f87171;
+  --pending: #f59e0b;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-credit: var(--credit);
+  --color-debit: var(--debit);
+  --color-break: var(--break);
+  --color-pending: var(--pending);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+/* Any digit that represents money wears this. Ledger columns only read as
+   columns when every glyph occupies the same width. */
+@utility money-figure {
+  font-variant-numeric: tabular-nums lining-nums;
+  font-feature-settings: 'tnum' 1, 'lnum' 1;
+}
+
+@keyframes dialog-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes dialog-rise-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, calc(-50% + 8px)) scale(0.98);
+  }
+}
+
+/* The offending row on a reconciliation report. Slow on purpose: it has to
+   keep saying "this one" while the reader works through the numbers, without
+   becoming the thing they are reading. The static tint below the animation is
+   what carries the meaning when the animation is switched off. */
+@keyframes danger-pulse {
+  50% {
+    background-color: color-mix(in oklab, var(--destructive) 18%, transparent);
+    border-color: color-mix(in oklab, var(--destructive) 70%, transparent);
+  }
+}
+
+@utility break-pulse {
+  background-color: color-mix(in oklab, var(--destructive) 8%, transparent);
+  border-color: color-mix(in oklab, var(--destructive) 40%, transparent);
+  animation: danger-pulse 2.6s ease-in-out infinite;
+}
+
+@keyframes shimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
