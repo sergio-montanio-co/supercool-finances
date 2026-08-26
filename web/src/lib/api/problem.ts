@@ -23,9 +23,6 @@ export const PROBLEM_TYPES = {
   unsupportedCurrencyPair: '/errors/unsupported-currency-pair',
 } as const;
 
-export function isProblemOfType(error: unknown, type: string): boolean {
-  return error instanceof ProblemError && error.type === type;
-}
 
 // The domain code the API derived `type` from, put back together. Worth
 // showing on a refusal the user is meant to learn from: the code is what the

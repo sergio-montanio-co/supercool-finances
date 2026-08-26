@@ -27,7 +27,7 @@
     "keys": "node scripts/generate-keys.js",
     "openapi": "ts-node -r tsconfig-paths/register src/openapi.ts",
     "seed": "ts-node -r tsconfig-paths/register scripts/seed.ts",
-    "migrate": "ts-node -r tsconfig-paths/register scripts/migrate.ts"
+    "migrate": "ts-node -r tsconfig-paths/register src/migrate.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.1",

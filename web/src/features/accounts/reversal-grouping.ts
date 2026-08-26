@@ -1,7 +1,7 @@
 import type { StatementLine } from '@/lib/api/types';
 import type { ReversalIndex } from '@/lib/reversal-index';
 
-export interface KeyedLine {
+interface KeyedLine {
   key: string;
   line: StatementLine;
 }

@@ -16,7 +16,7 @@ export function splitAmount(amount: string): SplitAmount {
 }
 
 // Thousands separators inserted into the digits. No rounding, no maths.
-export function groupDigits(integer: string): string {
+function groupDigits(integer: string): string {
   return integer.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 

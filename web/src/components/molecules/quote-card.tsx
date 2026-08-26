@@ -8,7 +8,7 @@ import { durations, easings } from '@/lib/motion';
 import type { QuoteLife } from '@/lib/quote-clock';
 import { cn } from '@/lib/utils';
 
-export interface QuotePreview {
+interface QuotePreview {
   amount: string;
   currency: Currency;
 }

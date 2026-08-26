@@ -1,0 +1,19 @@
+# Copy to terraform.tfvars and fill in. terraform.tfvars is git-ignored:
+# nothing that identifies an account belongs in the repo.
+
+region      = "us-east-1"
+environment = "staging"
+
+# The commit the image was built from. The repository stores immutable tags,
+# so this changes on every deploy.
+image_tag = "0000000000000000000000000000000000000000"
+
+desired_count = 2
+task_cpu      = 512
+task_memory   = 1024
+
+db_instance_class = "db.t4g.micro"
+db_multi_az       = false
+
+# Empty serves plain HTTP, which is for a review and nothing else.
+# certificate_arn = "arn:aws:acm:us-east-1:111122223333:certificate/..."

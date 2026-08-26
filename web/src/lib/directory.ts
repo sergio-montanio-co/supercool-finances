@@ -80,11 +80,11 @@ export const SYSTEM_ACCOUNTS: readonly DemoAccount[] = [
 
 // Everything a customer could be sent money by name. System accounts are the
 // bank's own side of an entry, not somewhere a person picks from a list.
-export const CUSTOMER_ACCOUNTS: readonly DemoAccount[] = IDENTITIES.flatMap(
+const CUSTOMER_ACCOUNTS: readonly DemoAccount[] = IDENTITIES.flatMap(
   (identity) => identity.accounts,
 );
 
-export const ALL_ACCOUNTS: readonly DemoAccount[] = [
+const ALL_ACCOUNTS: readonly DemoAccount[] = [
   ...CUSTOMER_ACCOUNTS,
   ...SYSTEM_ACCOUNTS,
 ];
@@ -93,19 +93,11 @@ export function identityBySubject(subject: string): DemoIdentity | undefined {
   return IDENTITIES.find((identity) => identity.subject === subject);
 }
 
-export function accountsOf(subject: string): readonly DemoAccount[] {
-  return identityBySubject(subject)?.accounts ?? [];
-}
 
 export function accountById(accountId: string): DemoAccount | undefined {
   return ALL_ACCOUNTS.find((account) => account.id === accountId);
 }
 
-// Every account that is not the caller's — the transfer destinations.
-export function counterpartiesFor(subject: string): readonly DemoAccount[] {
-  const mine = new Set(accountsOf(subject).map((account) => account.id));
-  return CUSTOMER_ACCOUNTS.filter((account) => !mine.has(account.id));
-}
 
 // Where a same-currency transfer can land: any customer account holding the
 // same currency, except the one the money is leaving. The ledger refuses a
@@ -120,9 +112,6 @@ export function sameCurrencyDestinations(
   );
 }
 
-export function isSystemAccount(accountId: string): boolean {
-  return accountId.startsWith('system:');
-}
 
 // Display name for an account id, falling back to the raw id.
 export function labelForAccount(accountId: string): string {

@@ -4,7 +4,7 @@ import type { Currency } from '@/lib/api/types';
 import { formatExact } from '@/lib/money-format';
 import { cn } from '@/lib/utils';
 
-export type ChipTone = 'draft' | 'settled';
+type ChipTone = 'draft' | 'settled';
 
 export interface AmountChipProps {
   // Shared with the chip rendered in the other leg. Mounting one in the same

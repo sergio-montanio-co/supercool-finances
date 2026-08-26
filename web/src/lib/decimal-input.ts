@@ -14,7 +14,7 @@ function partial(scale: number): RegExp {
       );
 }
 
-export function acceptsDecimal(value: string, scale: number): boolean {
+function acceptsDecimal(value: string, scale: number): boolean {
   return partial(scale).test(value);
 }
 

@@ -6,7 +6,7 @@ import { fromMinorUnits, toMinorUnits } from '@/lib/minor-units';
 import { springs } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 
-export type MoneyTone = 'neutral' | 'credit' | 'debit' | 'break' | 'muted';
+type MoneyTone = 'neutral' | 'credit' | 'debit' | 'break' | 'muted';
 
 const toneClass: Record<MoneyTone, string> = {
   neutral: '',

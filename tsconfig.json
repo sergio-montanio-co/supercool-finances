@@ -25,5 +25,7 @@
     "noImplicitAny": false,
     "strictBindCallApply": false,
     "noFallthroughCasesInSwitch": false
-  }
+  },
+  "include": ["src", "scripts"],
+  "exclude": ["node_modules", "dist", "web"]
 }

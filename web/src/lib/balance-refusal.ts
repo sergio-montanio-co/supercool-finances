@@ -1,6 +1,6 @@
 import { ProblemError } from './api/problem';
 
-export type RefusalKind = 'UNREACHABLE' | 'NOT_SEEDED' | 'NOT_YOURS' | 'OTHER';
+type RefusalKind = 'UNREACHABLE' | 'NOT_SEEDED' | 'NOT_YOURS' | 'OTHER';
 
 export interface Refusal {
   kind: RefusalKind;

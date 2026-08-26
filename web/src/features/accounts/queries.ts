@@ -7,7 +7,7 @@ import {
 } from '@tanstack/react-query';
 
 import { api } from '@/lib/api/endpoints';
-import type { Balance, StatementLine, StatementParams } from '@/lib/api/types';
+import type { Balance, StatementLine } from '@/lib/api/types';
 import { queryKeys, staleTimes } from '@/lib/query-keys';
 
 // Balances are never served stale. A balance the customer reads is a balance
@@ -24,25 +24,10 @@ export function useBalance(
   });
 }
 
-// The statement is append-only: a line never changes once written, only newer
-// ones arrive. Thirty seconds of staleness costs nothing and saves a refetch
-// every time the user comes back to the tab.
-export function useStatement(
-  accountId: string,
-  params: StatementParams = {},
-  enabled = true,
-): UseQueryResult<StatementLine[]> {
-  return useQuery({
-    queryKey: queryKeys.statement(accountId, params),
-    queryFn: ({ signal }) => api.statement(accountId, params, signal),
-    staleTime: staleTimes.statement,
-    enabled: enabled && accountId.length > 0,
-  });
-}
 
 // One screenful. Small enough that "load older" is a real interaction rather
 // than decoration, well inside the API's 1..200 clamp.
-export const STATEMENT_PAGE_SIZE = 25;
+const STATEMENT_PAGE_SIZE = 25;
 
 // Cursor pagination on `before`. The API returns newest first and this hook
 // never reorders it: the cursor is the `occurredAt` of the oldest line we

@@ -1,31 +1,26 @@
 /** @type {import('knip').KnipConfig} */
 module.exports = {
-  // What the codebase is reachable *from*. Anything under `project` that no
-  // entry point can reach (directly or transitively) is an unused file.
-  entry: [
-    // The running application. `main.ts` pulls in `app.module.ts` through a
-    // dynamic `await import()`, which knip follows.
-    'src/main.ts',
-    // Jest runs with `rootDir: src` and `testRegex: .*\.spec\.ts$`, so specs
-    // live both beside the code they test and under `src/test/`. Both layouts
-    // are covered by this one pattern.
-    'src/**/*.spec.ts',
-    'src/**/*.e2e-spec.ts',
-  ],
+  // Two projects in one repo: the service and the demo frontend. Each has its
+  // own package.json and its own tooling, so each is analysed on its own terms.
+  workspaces: {
+    '.': {
+      // `main.ts` pulls in `app.module.ts` through a dynamic import, which knip
+      // follows. Specs live both beside their code and under `src/test/`.
+      entry: ['src/main.ts', 'src/**/*.spec.ts', 'src/**/*.e2e-spec.ts'],
+      project: ['src/**/*.ts'],
+    },
+    web: {
+      entry: ['src/styles/index.css', 'src/**/*.test.{ts,tsx}'],
+      // The stylesheet is listed so `@import 'tailwindcss'` is followed;
+      // without it Tailwind reads as an unused dependency.
+      project: ['src/**/*.{ts,tsx,css}'],
+    },
+  },
 
-  // Only application code is analysed. Repo tooling (`scripts/`, config files)
-  // is still read by knip's plugins to resolve dependencies, but its files are
-  // not themselves subject to the unused-file check.
-  project: ['src/**/*.ts'],
-
-
-  // Exports tagged `@public` are a deliberate part of a module's contract (for
-  // example domain errors that callers are meant to catch) and are exempt from
-  // the unused-export check even while no consumer exists yet.
+  // Exports tagged `@public` are a deliberate part of a module's contract —
+  // domain errors callers are meant to catch — even with no consumer yet.
   tags: ['-@public'],
 
-  // The three checks this gate exists for. Knip's remaining rules keep their
-  // defaults, which are also errors.
   rules: {
     files: 'error',
     exports: 'error',

@@ -1,10 +1,10 @@
 import { DataSource } from 'typeorm';
 
-import { ENV_FILES } from '../src/shared/config/env.loader';
+import { ENV_FILES } from '@/shared/config/env.loader';
 import {
   MigrationChangedError,
   runMigrations,
-} from '../src/shared/database/migrator';
+} from '@/shared/database/migrator';
 
 async function main(): Promise<void> {
   const { config: loadDotenv } = await import('dotenv');

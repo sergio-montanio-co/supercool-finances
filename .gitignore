@@ -3,10 +3,6 @@
 /node_modules
 /build
 
-/web/dist
-/web/node_modules
-/web/build
-
 # Logs
 logs
 *.log
@@ -61,3 +57,16 @@ report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 
 # Signing keys are generated per environment, never committed.
 /keys
+
+# Terraform: state holds enough to rebuild the account, and tfvars names it.
+infra/terraform/.terraform/
+infra/terraform/*.tfstate
+infra/terraform/*.tfstate.*
+infra/terraform/*.tfvars
+!infra/terraform/*.tfvars.example
+crash.log
+crash.*.log
+
+# Frontend
+/web/node_modules
+/web/dist

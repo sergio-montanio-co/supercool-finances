@@ -8,8 +8,6 @@ import { api } from '@/lib/api/endpoints';
 import type {
   FxTransferInput,
   FxTransferResult,
-  ReversalInput,
-  ReversalResult,
   TransferInput,
   TransferResult,
 } from '@/lib/api/types';
@@ -17,7 +15,6 @@ import { invalidateTouchedAccounts } from '@/lib/query-invalidation';
 
 export type TransferVariables = TransferInput & { idempotencyKey: string };
 export type FxTransferVariables = FxTransferInput & { idempotencyKey: string };
-export type ReversalVariables = ReversalInput & { idempotencyKey: string };
 
 export function useTransfer(): UseMutationResult<
   TransferResult,
@@ -53,18 +50,3 @@ export function useFxTransfer(): UseMutationResult<
   });
 }
 
-export function useReversal(): UseMutationResult<
-  ReversalResult,
-  Error,
-  ReversalVariables
-> {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: ({ idempotencyKey, ...body }) =>
-      api.reverse(body, idempotencyKey),
-    onSuccess: async (result) => {
-      await invalidateTouchedAccounts(queryClient, result.balances);
-    },
-  });
-}

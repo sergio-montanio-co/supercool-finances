@@ -3,12 +3,12 @@ import { getAccessToken } from './token-store';
 
 // Relative on purpose. The API sends no CORS headers, so the browser reaches
 // it through the Vite proxy; an absolute URL would work nowhere.
-export const API_BASE = '/v1';
+const API_BASE = '/v1';
 
-export const IDEMPOTENCY_KEY_MIN = 8;
-export const IDEMPOTENCY_KEY_MAX = 200;
+const IDEMPOTENCY_KEY_MIN = 8;
+const IDEMPOTENCY_KEY_MAX = 200;
 
-export type QueryValue = string | number | boolean | undefined;
+type QueryValue = string | number | boolean | undefined;
 
 export interface RequestOptions {
   method?: 'GET' | 'POST';

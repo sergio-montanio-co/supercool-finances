@@ -1,8 +1,7 @@
 // Mirrors the ledger's HTTP contract. Every monetary field is a decimal
 // STRING: a JSON number is a float, and a float is how a ledger loses a cent.
 
-export const CURRENCIES = ['USD', 'MXN', 'EUR', 'GBP', 'JPY'] as const;
-export type Currency = (typeof CURRENCIES)[number];
+export type Currency = 'USD' | 'MXN' | 'EUR' | 'GBP' | 'JPY';
 
 export interface Money {
   amount: string;

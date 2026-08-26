@@ -1,0 +1,14 @@
+node_modules
+dist
+coverage
+web
+keys
+.git
+.github
+docs
+scripts
+migrations/*.md
+.env
+.env.*
+!.env.example
+*.log

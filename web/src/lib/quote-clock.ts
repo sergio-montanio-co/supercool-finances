@@ -10,8 +10,8 @@ import type { Quote } from './api/types';
 // and the confirm button is still live. Deriving from `expiresAt` cannot drift,
 // because there is nothing accumulating to drift.
 
-export const WARN_SECONDS = 60;
-export const DANGER_SECONDS = 15;
+const WARN_SECONDS = 60;
+const DANGER_SECONDS = 15;
 
 export type QuoteUrgency = 'calm' | 'warn' | 'danger' | 'expired';
 

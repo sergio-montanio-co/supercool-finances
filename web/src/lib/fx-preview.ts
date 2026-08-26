@@ -15,7 +15,7 @@ import { divideHalfEven, powerOfTen, toMinorUnits, fromMinorUnits } from './mino
 
 // `ExchangeRate.SCALE` on the API side. Rates arrive with exactly this many
 // decimal places.
-export const RATE_SCALE = 8;
+const RATE_SCALE = 8;
 
 export function previewConversion(
   amount: string,
